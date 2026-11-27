@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-13T13:44:13Z",
+  "updated": "2026-11-27T15:56:04Z",
   "source": "Forschungsgruppe Wahlen Politbarometer / GESIS ZA2391",
   "license": "https://www.gesis.org/en/institute/data-usage-terms",
   "data": [
@@ -9757,6 +9757,19 @@
       "date": "2026-11-13",
       "cdu": 22.0,
       "spd": 13.0,
+      "gruene": 15.0,
+      "fdp": 3.0,
+      "linke": 10.0,
+      "afd": 28.0,
+      "fw": 0.0,
+      "bsw": 0.0,
+      "piraten": 0.0,
+      "sonstige": 9.0
+    },
+    {
+      "date": "2026-11-27",
+      "cdu": 21.0,
+      "spd": 14.0,
       "gruene": 15.0,
       "fdp": 3.0,
       "linke": 10.0,
