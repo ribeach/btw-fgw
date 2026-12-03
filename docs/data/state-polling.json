@@ -1,10 +1,10 @@
 {
-  "updated": "2026-12-02T00:51:19Z",
+  "updated": "2026-12-03T06:00:05Z",
   "source": "dawum.de (ODC-ODbL)",
   "summary": {
     "avg_diff": -10.7,
     "west_avg": -9.1,
-    "east_avg": -17.6,
+    "east_avg": -17.4,
     "max_state": "DE-HH",
     "max_state_name": "Hamburg",
     "max_diff": 35.8,
@@ -48,17 +48,17 @@
     {
       "id": "DE-BE",
       "name": "Berlin",
-      "left": 49.5,
-      "right": 37.1,
-      "diff": 12.4,
-      "poll_date": "2026-10-08",
+      "left": 49.8,
+      "right": 36.5,
+      "diff": 13.3,
+      "poll_date": "2026-12-02",
       "election": {
         "date": "2023-02-12",
         "left": 49.0,
         "right": 37.3,
         "diff": 11.7
       },
-      "change": 0.7,
+      "change": 1.6,
       "is_fallback": false
     },
     {
