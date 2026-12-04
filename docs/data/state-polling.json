@@ -1,9 +1,9 @@
 {
-  "updated": "2026-12-03T06:00:05Z",
+  "updated": "2026-12-04T06:40:40Z",
   "source": "dawum.de (ODC-ODbL)",
   "summary": {
-    "avg_diff": -10.7,
-    "west_avg": -9.1,
+    "avg_diff": -10.9,
+    "west_avg": -9.3,
     "east_avg": -17.4,
     "max_state": "DE-HH",
     "max_state_name": "Hamburg",
@@ -240,17 +240,17 @@
     {
       "id": "DE-SH",
       "name": "Schleswig-Holstein",
-      "left": 38.8,
-      "right": 45.4,
-      "diff": -6.6,
-      "poll_date": "2026-07-14",
+      "left": 37.1,
+      "right": 48.9,
+      "diff": -11.8,
+      "poll_date": "2026-12-03",
       "election": {
         "date": "2022-05-08",
         "left": 36.0,
         "right": 47.8,
         "diff": -11.8
       },
-      "change": 5.2,
+      "change": 0.0,
       "is_fallback": false
     },
     {
