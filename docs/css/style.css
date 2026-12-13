@@ -22,8 +22,9 @@
   font-display: swap;
 }
 
-/* Chrome is achromatic. All hue is data — party colours live in js/config.js,
-   bloc scale in js/state-polling-config.js. */
+/* Chrome is achromatic. All hue is data — party colours and BLOC_COLORS live
+   in js/config.js; the state maps' diverging scale in js/state-polling-config.js
+   is built from those bloc endpoints. */
 :root {
   /* Ink — surfaces, darkest to lightest */
   --ink-950: #080B11;
@@ -79,6 +80,24 @@
 }
 
 [hidden] {
+  display: none !important;
+}
+/* The spectrum bar and readout ship hidden and are revealed by renderSpectrum()
+   after the data fetch. Keep them in flow while hidden so the reveal does not
+   push the page down (on mobile the masthead is static); visibility:hidden
+   still keeps them out of the accessibility tree until then. */
+.spectrum[hidden] {
+  display: flex !important;
+  visibility: hidden;
+}
+.spectrum-readout[hidden] {
+  display: block !important;
+  visibility: hidden;
+}
+/* ...except after a failed load (showError sets .load-failed on <body>, the
+   retry's hideError clears it): no reveal is coming, so collapse the band. */
+.load-failed .spectrum[hidden],
+.load-failed .spectrum-readout[hidden] {
   display: none !important;
 }
 
@@ -189,6 +208,9 @@ figure {
   top: 0;
   z-index: 20;
   border-bottom: 1px solid var(--rule);
+  /* Plain-rgba fallback first (--ink-950 at 92%): Safari before 16.2 drops the
+     color-mix line, which would leave the sticky header see-through. */
+  background: rgba(8, 11, 17, 0.92);
   background: color-mix(in srgb, var(--ink-950) 92%, transparent);
   /* The one permitted blur in the design: the masthead sits over scrolling data. */
   backdrop-filter: blur(6px);
@@ -260,6 +282,18 @@ figure {
   text-transform: uppercase;
   color: var(--bone-faint);
   white-space: nowrap;
+  /* Reserve the success text's footprint from first paint. "Loading data…" is
+     much narrower than "Data updated: 30 September 2026", so without this the
+     settled stamp no longer fits beside the nav, wraps onto a new masthead row
+     and pushes the whole page down (the largest layout shift on load). Measured
+     on the longest date; right-aligned so the short loading label sits where
+     the final text ends. */
+  min-width: 20.75em;
+  justify-content: flex-end;
+}
+/* Demographics' stamp ("Election statistics 1953–2025") is shorter. */
+.demographics .stamp {
+  min-width: 18.75em;
 }
 .stamp.success {
   color: var(--bone-dim);
@@ -288,6 +322,11 @@ figure {
   display: flex;
   width: 100%;
   height: 6px;
+}
+/* The wipe is gated on the reveal: the bar is now laid out (invisibly) from
+   first paint, so an unconditional animation would finish before anyone could
+   see it. Removing [hidden] starts it. */
+.spectrum:not([hidden]) {
   animation: spectrum-wipe 420ms ease-out both;
 }
 .spectrum-seg {
@@ -308,6 +347,30 @@ figure {
   text-transform: uppercase;
   line-height: var(--lh-tight);
   color: var(--bone-dim);
+  /* One line of text plus padding, reserved while the readout is hidden. */
+  min-height: calc(1lh + var(--s2) + var(--s3));
+}
+/* Two lines only below the width where each page's readout (tally plus its
+   fixed caption) actually wraps; min-height outlives the reveal, so a blanket
+   breakpoint would leave a blank line under a readout that fits on one.
+   Measured, with a few px of margin: federal wraps at 537px with the longest
+   date ("30 September"), demographics at 494px, state at 391px (the state
+   tally's "Other" can gain a digit). A longer caption would only cost a small
+   residual shift, never a break. */
+@media (max-width: 540px) {
+  .federal .spectrum-readout {
+    min-height: calc(2lh + var(--s2) + var(--s3));
+  }
+}
+@media (max-width: 500px) {
+  .demographics .spectrum-readout {
+    min-height: calc(2lh + var(--s2) + var(--s3));
+  }
+}
+@media (max-width: 400px) {
+  .state-polling .spectrum-readout {
+    min-height: calc(2lh + var(--s2) + var(--s3));
+  }
 }
 .spectrum-caption {
   color: var(--bone-faint);
@@ -346,8 +409,8 @@ figure {
 }
 
 /* ── Panels — flat opaque stock, hairline rules, a heavier top rule as the
-   "printed" edge. .chart-container and .selections-panel are aliases. ── */
-.panel,
+   "printed" edge. .chart-container and .selections-panel carry the panel
+   treatment; there is no separate .panel class. ── */
 .chart-container,
 .selections-panel {
   background: var(--surface);
@@ -547,9 +610,14 @@ figure {
 .demographics .party-pill:hover {
   border-color: var(--pill-color);
 }
+/* The label is bone, not the party colour: saturated party hues on a tint of
+   themselves fall below 4.5:1 at this size. Party identity stays in the
+   border, the tint and the dot. The rgba line is an achromatic fallback for
+   browsers without color-mix (Safari < 16.2). */
 .demographics .party-pill.checked {
   border-color: var(--pill-color);
-  color: var(--pill-color);
+  color: var(--bone);
+  background: rgba(255, 255, 255, 0.06);
   background: color-mix(in srgb, var(--pill-color) 15%, transparent);
 }
 .demographics .party-pill .pill-dot {
@@ -625,7 +693,6 @@ figure {
   .spectrum-readout {
     padding: var(--s2) var(--s3) var(--s3);
   }
-  .panel,
   .chart-container,
   .selections-panel {
     padding: var(--s3);
@@ -645,34 +712,74 @@ figure {
   .demographics .selection-card select {
     flex: 1;
   }
-  .demographics .selections-panel {
-    padding: var(--s3);
-  }
   .demographics .party-pills {
     gap: 0.3rem;
   }
   .demographics #demographics-chart {
     height: 350px;
   }
+  /* The federal charts carry a horizontal legend and a labelled election axis
+     below the plot, so they need 420px on mobile, more than the demographics
+     chart's 350px. */
   #lead-chart,
   #blocks-chart,
   #parties-chart {
-    height: 350px;
+    height: 420px;
   }
 }
 
-/* ── State Polling Page ── */
+/* === State polling page === */
 
-/* Segment summary bar */
+/* Segment bar as a ledger: four columns of one table, divided by hairlines
+   rather than four floating tiles. */
 .state-polling .segment-bar {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 1rem;
-  padding: 1.25rem 1.5rem;
+  gap: 0;
+  padding: 1.25rem var(--s5);
+}
+/* renderSegment fills the bar after the data fetch; until then hold its
+   rendered height so the maps below do not jump when the cards land. :empty
+   stops matching the moment the cards are inserted. The heights are measured
+   at the widths where the card text reflows: one row of four above 768px, two
+   rows of two below, the Range value ("+32.8pp to −40.0pp") wrapping to a
+   second line at ≤976px and again at ≤590px, and a further reflow at ≤529px.
+   A different value length costs a small residual shift, never a break; below
+   ~375px the cards wrap further and the residual is accepted. */
+.state-polling .segment-bar:empty {
+  min-height: 127px;
+}
+@media (max-width: 1100px) {
+  .state-polling .segment-bar:empty {
+    min-height: 143px;
+  }
+}
+@media (max-width: 976px) {
+  .state-polling .segment-bar:empty {
+    min-height: 171px;
+  }
+}
+@media (max-width: 768px) {
+  .state-polling .segment-bar:empty {
+    min-height: 224px;
+  }
+}
+@media (max-width: 590px) {
+  .state-polling .segment-bar:empty {
+    min-height: 256px;
+  }
+}
+@media (max-width: 529px) {
+  .state-polling .segment-bar:empty {
+    min-height: 283px;
+  }
 }
 .state-polling .segment-card {
   text-align: center;
-  padding: 0.5rem;
+  padding: var(--s2) var(--s4);
+}
+.state-polling .segment-card + .segment-card {
+  border-left: 1px solid var(--rule);
 }
 .state-polling .segment-label {
   font-size: var(--fs-micro);
@@ -697,12 +804,12 @@ figure {
 
 /* Map section */
 .state-polling .maps-section {
-  padding: 1.5rem;
+  padding: var(--s5);
 }
 .state-polling .maps-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 2rem;
+  gap: var(--s6);
 }
 .state-polling .map-wrapper {
   display: flex;
@@ -719,18 +826,37 @@ figure {
 .state-polling .map-subtitle {
   font-size: var(--fs-sm);
   color: var(--bone-dim);
-  margin-bottom: 0.75rem;
+  margin-bottom: var(--s3);
   text-align: center;
 }
+/* The container ships empty and renderMap inlines the SVG after a fetch, so
+   the aspect ratio (the asset's 500x600 viewBox) reserves the map's height up
+   front. It matches the rendered SVG exactly, so it never fights it. */
 .state-polling .map-container {
   width: 100%;
   max-width: 340px;
+  aspect-ratio: 500 / 600;
   position: relative;
 }
+/* Likewise hold the slot of the legend renderMap appends below the map. */
+.state-polling .map-container:empty {
+  margin-bottom: calc(52px + var(--s4));
+}
+/* showError sets .load-failed on <body>: nothing is coming, so release the
+   reservations instead of leaving blank bordered panels under the banner. */
+.state-polling.load-failed .segment-bar:empty,
+.state-polling.load-failed .map-container:empty {
+  min-height: 0;
+  aspect-ratio: auto;
+  margin-bottom: 0;
+}
+/* overflow:visible keeps the outer half of the focus-ring stroke (below) from
+   being clipped by the SVG viewport on border states. */
 .state-polling .map-container svg {
   display: block;
   width: 100%;
   height: auto;
+  overflow: visible;
 }
 .state-polling .map-container path {
   stroke: var(--ink-950);
@@ -743,11 +869,80 @@ figure {
   stroke-width: 1.5;
   stroke: var(--bone);
 }
+/* Keyboard-reachable states. The focus ring is drawn as a stroke on the shape
+   itself. Must stay after :hover (same specificity) so focus wins when both
+   apply. */
+.state-polling .map-container path:focus {
+  outline: none;
+}
+.state-polling .map-container path:focus-visible {
+  stroke: var(--bone);
+  stroke-width: 2.5;
+}
 
-/* Map legends are built in JS, one per map — see the appended
-   "state polling page" block at the end of this file. */
+/* Map legend — one per map, built in JS so each carries its own domain.
+   Discrete swatches sampled from the same ramp that fills the states, which a
+   linear CSS gradient could not honestly represent (the fills run on sqrt). */
+.state-polling .map-legend {
+  width: 100%;
+  max-width: 340px;
+  margin-top: var(--s4);
+  font-size: var(--fs-xs);
+  color: var(--bone-dim);
+}
+.state-polling .legend-swatches {
+  display: flex;
+  gap: 2px;
+}
+.state-polling .legend-swatch {
+  flex: 1 1 0;
+  height: 10px;
+  border: 0;
+}
+.state-polling .legend-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--s1);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--bone-faint);
+}
+.state-polling .legend-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+}
 .state-polling .legend-right { color: var(--tint-right); }
 .state-polling .legend-left  { color: var(--tint-left); }
+.state-polling .legend-note {
+  margin-top: var(--s2);
+  font-size: var(--fs-micro);
+  color: var(--bone-faint);
+  line-height: 1.35;
+}
+
+/* Shown under a map only when the self-check finds the state fills did not
+   apply (a blocker or extension won). Plain text, achromatic like all chrome,
+   but brighter and larger than the legend note because it changes how the map
+   must be read. The element also carries .legend-note, so this rule must stay
+   after it. */
+.state-polling .map-color-warning {
+  max-width: 340px;
+  font-size: var(--fs-xs);
+  color: var(--bone-dim);
+  text-align: center;
+}
+
+.state-polling .maps-key {
+  margin-top: var(--s5);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--bone-dim);
+}
 
 /* Tooltip */
 .map-tooltip {
@@ -771,10 +966,20 @@ figure {
   margin-bottom: 0.4rem;
   color: var(--bone);
 }
+/* Tooltip flag for a state with no current survey. */
+.map-tooltip .tooltip-note {
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--fs-micro);
+  line-height: 1.35;
+  color: var(--bone-dim);
+  max-width: 22ch;
+}
 .map-tooltip .tooltip-row {
   display: flex;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--s3);
   margin-bottom: 0.15rem;
   font-variant-numeric: tabular-nums;
 }
@@ -787,9 +992,40 @@ figure {
 .pos { color: var(--tint-left); }
 .neg { color: var(--tint-right); }
 
-/* Data table */
+/* Table: one horizontally scrolling region at every width, with the state
+   column pinned so a scrolled row never loses its label. */
+.state-polling #table-container {
+  overflow-x: auto;
+  /* The "skip maps" link lands here; clear the sticky masthead. */
+  scroll-margin-top: 96px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule-strong) transparent;
+}
+/* Fade the right edge only: a left-hand fade would dissolve the sticky state
+   column, which is the one thing that must stay legible while scrolling.
+   Gated on the classes renderTable's updateScrollAffordance sets — the mask is
+   an affordance for hidden content, so it must not dim the last column at
+   widths where the table fits, or once the reader has scrolled to the end.
+   Dropped while focused too: a mask clips the focus ring along with everything
+   else the element paints. */
+.state-polling #table-container.is-scrollable:not(.is-at-end):not(:focus-visible) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent 100%);
+}
+.state-polling #table-container::-webkit-scrollbar {
+  height: 8px;
+}
+.state-polling #table-container::-webkit-scrollbar-track {
+  background: transparent;
+}
+.state-polling #table-container::-webkit-scrollbar-thumb {
+  background: var(--rule-strong);
+  border-radius: 4px;
+}
+
 .state-polling .state-table {
   width: 100%;
+  min-width: 660px;
   border-collapse: collapse;
   font-size: var(--fs-sm);
 }
@@ -797,6 +1033,7 @@ figure {
 .state-polling .state-table td {
   padding: 0.6rem 0.75rem;
   text-align: right;
+  white-space: nowrap;
   border-bottom: 1px solid var(--rule);
 }
 .state-polling .state-table td {
@@ -804,7 +1041,21 @@ figure {
 }
 .state-polling .state-table th:first-child,
 .state-polling .state-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   text-align: left;
+  background: var(--surface);
+}
+.state-polling .state-table th:first-child::after,
+.state-polling .state-table td:first-child::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--rule);
 }
 .state-polling .state-table th {
   font-size: var(--fs-micro);
@@ -813,7 +1064,6 @@ figure {
   color: var(--bone-faint);
   cursor: pointer;
   user-select: none;
-  white-space: nowrap;
 }
 .state-polling .state-table th:hover {
   color: var(--bone);
@@ -829,19 +1079,71 @@ figure {
   text-transform: inherit;
   cursor: pointer;
 }
+
+/* Sort affordance: an idle ↕ in the same slot the active ↑/↓ occupies, so
+   sorting never nudges the header text sideways. The glyph hangs off an
+   aria-hidden span, not the button itself: generated content on the button
+   joined its accessible name ("State up down arrow"), on top of aria-sort. */
+.state-polling .state-table th .th-sort .sort-glyph::after {
+  content: " ↕";
+  opacity: 0.28;
+}
+.state-polling .state-table th.sort-asc .th-sort .sort-glyph::after {
+  content: " ↑";
+  opacity: 1;
+  color: var(--bone);
+}
+.state-polling .state-table th.sort-desc .th-sort .sort-glyph::after {
+  content: " ↓";
+  opacity: 1;
+  color: var(--bone);
+}
+
 .state-polling .state-table tbody tr:hover {
   background: var(--surface-2);
+}
+/* The sticky cell paints its own background, so the row hover has to be
+   repeated on it or the first column stays dark while the rest lifts. */
+.state-polling .state-table tbody tr:hover td:first-child {
+  background: var(--surface-2);
+}
+
+/* States running on the last election result instead of a current survey. */
+.state-polling .state-table .fallback-mark {
+  color: var(--bone-faint);
+  margin-left: 1px;
+}
+.state-polling .state-table tr.is-fallback td + td {
+  opacity: 0.62;
+}
+.state-polling .table-footnote {
+  margin-top: var(--s3);
+  font-size: var(--fs-xs);
+  color: var(--bone-faint);
+  line-height: 1.4;
 }
 
 @media (max-width: 768px) {
   .state-polling .segment-bar {
     grid-template-columns: 1fr 1fr;
   }
+  /* Two columns: the divider belongs between the pair, not down the margin. */
+  .state-polling .segment-card:nth-child(odd) {
+    border-left: 0;
+  }
+  .state-polling .segment-card:nth-child(n+3) {
+    border-top: 1px solid var(--rule);
+    padding-top: var(--s3);
+    margin-top: var(--s2);
+  }
   .state-polling .maps-grid {
     grid-template-columns: 1fr;
-    gap: 1.5rem;
+    gap: var(--s5);
   }
   .state-polling .map-container {
+    max-width: 100%;
+  }
+  .state-polling .map-legend {
     max-width: 100%;
   }
 }
@@ -908,7 +1210,6 @@ figure {
   .demographics .party-pill .pill-dot {
     forced-color-adjust: none;
   }
-  .panel,
   .chart-container,
   .selections-panel,
   .map-tooltip {
@@ -1027,214 +1328,6 @@ figure {
 @media (pointer: coarse) {
   .chart-data > summary {
     min-height: 44px;
-  }
-}
-
-/* The federal charts carry a horizontal legend and a labelled election axis
-   below the plot, so they need more height on mobile than the 350px default. */
-@media (max-width: 768px) {
-  #lead-chart,
-  #blocks-chart,
-  #parties-chart {
-    height: 420px;
-  }
-}
-
-/* === State polling page === */
-
-/* Segment bar as a ledger: four columns of one table, divided by hairlines
-   rather than four floating tiles. */
-.state-polling .segment-bar {
-  gap: 0;
-}
-.state-polling .segment-card {
-  padding: var(--s2) var(--s4);
-}
-.state-polling .segment-card + .segment-card {
-  border-left: 1px solid var(--rule);
-}
-
-/* Map legend — one per map, built in JS so each carries its own domain.
-   Discrete swatches sampled from the same ramp that fills the states, which a
-   linear CSS gradient could not honestly represent (the fills run on sqrt). */
-.state-polling .map-legend {
-  width: 100%;
-  max-width: 340px;
-  margin-top: var(--s4);
-  font-size: var(--fs-xs);
-  color: var(--bone-dim);
-}
-.state-polling .legend-swatches {
-  display: flex;
-  gap: 2px;
-}
-.state-polling .legend-swatch {
-  flex: 1 1 0;
-  height: 10px;
-  border: 0;
-}
-.state-polling .legend-ticks {
-  display: flex;
-  justify-content: space-between;
-  margin-top: var(--s1);
-  font-size: var(--fs-micro);
-  font-variant-numeric: tabular-nums;
-  color: var(--bone-faint);
-}
-.state-polling .legend-ends {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s3);
-  margin-top: 2px;
-  font-size: var(--fs-xs);
-}
-.state-polling .legend-note {
-  margin-top: var(--s2);
-  font-size: var(--fs-micro);
-  color: var(--bone-faint);
-  line-height: 1.35;
-}
-.state-polling .maps-key {
-  margin-top: var(--s5);
-  padding-top: var(--s3);
-  border-top: 1px solid var(--rule);
-  text-align: center;
-  font-size: var(--fs-xs);
-  color: var(--bone-dim);
-}
-
-/* Keyboard-reachable states. The focus ring is drawn as a stroke on the shape
-   itself; overflow:visible keeps the outer half of that stroke from being
-   clipped by the SVG viewport on border states. */
-.state-polling .map-container svg {
-  overflow: visible;
-}
-.state-polling .map-container path:focus {
-  outline: none;
-}
-.state-polling .map-container path:focus-visible {
-  stroke: var(--bone);
-  stroke-width: 2.5;
-}
-
-/* Tooltip flag for a state with no current survey. */
-.map-tooltip .tooltip-note {
-  margin-bottom: 0.35rem;
-  padding-bottom: 0.3rem;
-  border-bottom: 1px solid var(--rule);
-  font-size: var(--fs-micro);
-  line-height: 1.35;
-  color: var(--bone-dim);
-  max-width: 22ch;
-}
-
-/* Table: one horizontally scrolling region at every width, with the state
-   column pinned so a scrolled row never loses its label. */
-.state-polling #table-container {
-  overflow-x: auto;
-  /* The "skip maps" link lands here; clear the sticky masthead. */
-  scroll-margin-top: 96px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--rule-strong) transparent;
-}
-/* Fade the right edge only: a left-hand fade would dissolve the sticky state
-   column, which is the one thing that must stay legible while scrolling.
-   Gated on the classes renderTable's updateScrollAffordance sets — the mask is
-   an affordance for hidden content, so it must not dim the last column at
-   widths where the table fits, or once the reader has scrolled to the end.
-   Dropped while focused too: a mask clips the focus ring along with everything
-   else the element paints. */
-.state-polling #table-container.is-scrollable:not(.is-at-end):not(:focus-visible) {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent 100%);
-}
-.state-polling #table-container::-webkit-scrollbar {
-  height: 8px;
-}
-.state-polling #table-container::-webkit-scrollbar-track {
-  background: transparent;
-}
-.state-polling #table-container::-webkit-scrollbar-thumb {
-  background: var(--rule-strong);
-  border-radius: 4px;
-}
-.state-polling .state-table {
-  min-width: 660px;
-}
-.state-polling .state-table th,
-.state-polling .state-table td {
-  white-space: nowrap;
-}
-.state-polling .state-table td {
-  font-variant-numeric: tabular-nums;
-}
-.state-polling .state-table th:first-child,
-.state-polling .state-table td:first-child {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  background: var(--surface);
-}
-.state-polling .state-table th:first-child::after,
-.state-polling .state-table td:first-child::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--rule);
-}
-/* The sticky cell paints its own background, so the row hover has to be
-   repeated on it or the first column stays dark while the rest lifts. */
-.state-polling .state-table tbody tr:hover td:first-child {
-  background: var(--surface-2);
-}
-
-/* Sort affordance: an idle ↕ in the same slot the active ↑/↓ occupies, so
-   sorting never nudges the header text sideways. */
-.state-polling .state-table th .th-sort::after {
-  content: " ↕";
-  opacity: 0.28;
-}
-.state-polling .state-table th.sort-asc .th-sort::after {
-  content: " ↑";
-  opacity: 1;
-  color: var(--bone);
-}
-.state-polling .state-table th.sort-desc .th-sort::after {
-  content: " ↓";
-  opacity: 1;
-  color: var(--bone);
-}
-
-/* States running on the last election result instead of a current survey. */
-.state-polling .state-table .fallback-mark {
-  color: var(--bone-faint);
-  margin-left: 1px;
-}
-.state-polling .state-table tr.is-fallback td + td {
-  opacity: 0.62;
-}
-.state-polling .table-footnote {
-  margin-top: var(--s3);
-  font-size: var(--fs-xs);
-  color: var(--bone-faint);
-  line-height: 1.4;
-}
-
-@media (max-width: 768px) {
-  /* Two columns: the divider belongs between the pair, not down the margin. */
-  .state-polling .segment-card:nth-child(odd) {
-    border-left: 0;
-  }
-  .state-polling .segment-card:nth-child(n+3) {
-    border-top: 1px solid var(--rule);
-    padding-top: var(--s3);
-    margin-top: var(--s2);
-  }
-  .state-polling .map-legend {
-    max-width: 100%;
   }
 }
 
