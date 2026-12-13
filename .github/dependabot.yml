@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # Keeps the SHA-pinned actions in .github/workflows/ current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # requirements.txt and requirements-manual.txt. Re-run the federal
+  # idempotency check (fresh records == committed polling.json) before merging
+  # a pandas bump.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly

@@ -1,6 +1,6 @@
 {
   "note": "Verified latest state-parliament election results per state. left = SPD + GRUENE + LINKE; right = CDU/CSU + AfD + FDP. The aggregate left/right values are rounded to one decimal for compatibility with the existing scripts.",
-  "verified_on": "2026-04-12",
+  "verified_on": "2026-12-13",
   "methodology": "Use the official state-wide party vote basis reported by the election authority: Landesstimmen/Zweitstimmen where applicable, Gesamtstimmen in Bayern, summed Listen- und Personenstimmen in Bremen, and the single official party vote in one-vote systems. Bremen 2023 had no AfD list on the ballot, so right equals CDU + FDP there.",
   "states": {
     "DE-BW": {
@@ -29,15 +29,15 @@
     },
     "DE-BE": {
       "name": "Berlin",
-      "date": "2023-02-12",
-      "left": 49.0,
-      "right": 41.9,
+      "date": "2026-09-20",
+      "left": 52.1,
+      "right": 37.6,
       "vote_basis": "Zweitstimmen",
       "components": {
-        "left": { "SPD": 18.4, "GRUENE": 18.4, "LINKE": 12.2 },
-        "right": { "UNION": 28.2, "AFD": 9.1, "FDP": 4.6 }
+        "left": { "SPD": 12.1, "GRUENE": 14.3, "LINKE": 25.7 },
+        "right": { "UNION": 18.8, "AFD": 16.3, "FDP": 2.5 }
       },
-      "source": "https://www.wahlen-berlin.de/wahlen/Be2023/AFSPRAES/agh/WB/SB_B07-02-03_2023j05_BE.pdf"
+      "source": "https://www.wahlen-berlin.de/wahlen/BE2026/AFSPRAES/agh/ergebnisse.html"
     },
     "DE-BB": {
       "name": "Brandenburg",
@@ -54,6 +54,8 @@
     "DE-HB": {
       "name": "Bremen",
       "date": "2023-05-14",
+      "next_election": "2027-05-30",
+      "term_years": 4,
       "left": 52.6,
       "right": 31.3,
       "vote_basis": "sum of list and personal votes",
@@ -89,19 +91,20 @@
     },
     "DE-MV": {
       "name": "Mecklenburg-Vorpommern",
-      "date": "2021-09-26",
-      "left": 55.8,
-      "right": 35.8,
-      "vote_basis": "official party vote",
+      "date": "2026-09-20",
+      "left": 47.7,
+      "right": 44.1,
+      "vote_basis": "Zweitstimmen",
       "components": {
-        "left": { "SPD": 39.6, "GRUENE": 6.3, "LINKE": 9.9 },
-        "right": { "UNION": 13.3, "AFD": 16.7, "FDP": 5.8 }
+        "left": { "SPD": 35.5, "GRUENE": 5.7, "LINKE": 6.5 },
+        "right": { "UNION": 4.9, "AFD": 38.2, "FDP": 1.0 }
       },
-      "source": "https://www.laiv-mv.de/Wahlen/Landtagswahlen/2021/"
+      "source": "https://wahlen.mvnet.de/dateien/ergebnisse.2026/landtagswahl/html/l_99.html"
     },
     "DE-NI": {
       "name": "Niedersachsen",
       "date": "2022-10-09",
+      "next_election": "2027-09-26",
       "left": 50.6,
       "right": 43.8,
       "vote_basis": "Zweitstimmen",
@@ -114,6 +117,7 @@
     "DE-NW": {
       "name": "Nordrhein-Westfalen",
       "date": "2022-05-15",
+      "next_election": "2027-04-25",
       "left": 47.0,
       "right": 47.0,
       "vote_basis": "Zweitstimmen",
@@ -138,6 +142,7 @@
     "DE-SL": {
       "name": "Saarland",
       "date": "2022-03-27",
+      "next_election": "2027-04-18",
       "left": 51.1,
       "right": 39.0,
       "vote_basis": "official party vote",
@@ -161,19 +166,20 @@
     },
     "DE-ST": {
       "name": "Sachsen-Anhalt",
-      "date": "2021-06-06",
-      "left": 25.3,
-      "right": 64.3,
+      "date": "2026-09-06",
+      "left": 26.8,
+      "right": 63.6,
       "vote_basis": "Zweitstimmen",
       "components": {
-        "left": { "SPD": 8.4, "GRUENE": 5.9, "LINKE": 11.0 },
-        "right": { "UNION": 37.1, "AFD": 20.8, "FDP": 6.4 }
+        "left": { "SPD": 9.3, "GRUENE": 8.9, "LINKE": 8.6 },
+        "right": { "UNION": 17.2, "AFD": 43.8, "FDP": 2.6 }
       },
-      "source": "https://wahlergebnisse.sachsen-anhalt.de/wahlen/lt21/and/lt21_endg.pdf"
+      "source": "https://wahlergebnisse.sachsen-anhalt.de/wahlen/lt26/downloads/Ergebnisse_Land_RKR_WKR_LT_2026.csv"
     },
     "DE-SH": {
       "name": "Schleswig-Holstein",
       "date": "2022-05-08",
+      "next_election": "2027-04-18",
       "left": 36.0,
       "right": 54.2,
       "vote_basis": "Zweitstimmen",

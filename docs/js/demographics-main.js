@@ -8,7 +8,15 @@ import {
   MAX_SELECTIONS,
   DEFAULT_SELECTIONS,
 } from "./demographics-config.js";
-import { getStatusEls, showLoading, showError, ensurePlotly } from "./shared.js";
+import { blocMembers } from "./config.js";
+import {
+  getStatusEls,
+  showLoading,
+  showStatus,
+  showError,
+  onWidthChange,
+  ensurePlotly,
+} from "./shared.js";
 import { renderSpectrum } from "./shell.js";
 
 let demoData = null;
@@ -209,9 +217,16 @@ function renderSelections() {
     removeBtn.setAttribute("aria-label", "Remove this selection");
     removeBtn.disabled = selections.length <= 1;
     removeBtn.addEventListener("click", () => {
+      const removedIndex = selections.findIndex((s) => s.id === sel.id);
       selections = selections.filter((s) => s.id !== sel.id);
       renderSelections();
       scheduleRender();
+      // renderSelections rebuilt every card, destroying the focused button.
+      // Land on the card that slid into its place (or the new last one); with
+      // a single card left its remove button is disabled, so go to "Add".
+      const buttons = document.querySelectorAll("#selections-list .btn-remove");
+      const target = buttons[Math.min(removedIndex, buttons.length - 1)];
+      (target && !target.disabled ? target : document.getElementById("add-selection"))?.focus();
     });
 
     controls.appendChild(genderSelect);
@@ -279,22 +294,32 @@ function scheduleRender() {
 }
 
 /**
+ * Demographics fields behind a PARTY_CONFIG key, where they differ: the RWS
+ * data reports CDU and CSU separately, the federal config combines them.
+ */
+const DEMO_KEYS = { cdu: ["cdu", "csu"] };
+
+/** Demographics fields that make up a bloc, from the shared membership rule. */
+const blocFields = (block) => blocMembers(block).flatMap((key) => DEMO_KEYS[key] ?? [key]);
+
+/**
  * Feed the masthead spectrum bar the 2025 second-vote split for all voters
  * (gender "insgesamt", age bracket "insgesamt"), independent of whatever
- * lines the reader has configured. Silently skipped if 2025 or any of the
- * seven parties it needs is missing from the dataset \u2014 the bar stays hidden
- * rather than showing a partial or misleading split.
+ * lines the reader has configured. Silently skipped if 2025 or any party of
+ * the left or right bloc is missing from the dataset — the bar stays
+ * hidden rather than showing a partial or misleading split.
  */
 function renderNationalSpectrum(data) {
   const bracket = data.genders?.insgesamt?.elections?.["2025"]?.insgesamt;
   if (!bracket) return;
 
-  // Bloc membership matches PARTY_CONFIG.block in config.js.
-  const needed = ["spd", "gruene", "linke", "cdu", "csu", "afd", "fdp"];
-  if (needed.some((key) => bracket[key] == null)) return;
+  const leftFields = blocFields("left");
+  const rightFields = blocFields("right");
+  if ([...leftFields, ...rightFields].some((key) => bracket[key] == null)) return;
 
-  const left = bracket.spd + bracket.gruene + bracket.linke;
-  const right = bracket.cdu + bracket.csu + bracket.afd + bracket.fdp;
+  const sum = (fields) => fields.reduce((total, key) => total + bracket[key], 0);
+  const left = sum(leftFields);
+  const right = sum(rightFields);
   const other = 100 - left - right;
 
   renderSpectrum(
@@ -318,7 +343,6 @@ async function init() {
     showLoading(statusEl, "Loading data\u2026");
 
     demoData = await loadDemographicsData();
-    if (!getElectionYears(demoData).length) throw new Error("Demographics dataset is empty");
 
     // Initialize selections from URL or defaults, validated against the data
     const fromURL = parseSelectionsFromURL(demoData);
@@ -336,12 +360,8 @@ async function init() {
       listenersBound = true;
       const addBtn = document.getElementById("add-selection");
 
-      let lastWidth = window.innerWidth;
-      window.addEventListener("resize", () => {
-        if (window.innerWidth === lastWidth) return;
-        lastWidth = window.innerWidth;
-        scheduleRender();
-      });
+      // No extra delay: scheduleRender already debounces.
+      onWidthChange(scheduleRender);
 
       addBtn.addEventListener("click", () => {
         if (selections.length >= MAX_SELECTIONS) return;
@@ -355,15 +375,17 @@ async function init() {
       });
     }
 
-    statusEl.innerHTML = "<span>Representative election statistics (1953\u20132025)</span>";
-    statusEl.classList.add("success");
+    // The span comes from the data, so the 2029 statistic updates both by
+    // itself. The stamp stays about as short as the federal "Data updated: …"
+    // one: anything longer wraps the masthead on narrow screens.
+    const years = getElectionYears(demoData);
+    const range = `${years[0]}\u2013${years[years.length - 1]}`;
+    showStatus(statusEl, `Election statistics ${range}`);
+    const rangeEl = document.getElementById("demographics-range");
+    if (rangeEl) rangeEl.textContent = range;
   } catch (err) {
     console.error(err);
-    showError(statusEl, errorEl, `Failed to load demographics data: ${err.message}`, () => {
-      errorEl.replaceChildren();
-      errorEl.style.display = "none";
-      init();
-    });
+    showError(statusEl, errorEl, `Failed to load demographics data: ${err.message}`, init);
   }
 }
 

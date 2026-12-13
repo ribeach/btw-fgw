@@ -5,8 +5,8 @@ on:
     - cron: "0 6 * * *" # Daily at 6 AM UTC
   workflow_dispatch: # Manual trigger
 
-permissions:
-  contents: write
+# Least privilege by default; the one job that pushes opts in below.
+permissions: {}
 
 concurrency:
   group: update-data
@@ -16,20 +16,34 @@ jobs:
   update-data:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write # push the data commit
     steps:
-      - uses: actions/checkout@v4
+      # Pinned to full commit SHAs; .github/dependabot.yml bumps them.
+      # checkout's default persist-credentials is required for the push below.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # The federal and state pipelines are independent: one upstream being
+      # down must not block the other's data. continue-on-error lets the
+      # commit step publish whatever succeeded (each script writes only after
+      # its own guards pass), and the final step still turns the run red.
       - name: Fetch and convert data
+        id: federal
+        continue-on-error: true
         run: python scripts/fetch_data.py
 
       - name: Fetch state polling data
+        id: state
+        continue-on-error: true
         run: python scripts/fetch_state_data.py
 
       - name: Commit if changed
@@ -51,6 +65,14 @@ jobs:
             git pull --rebase origin main
             git push
           fi
+
+      # continue-on-error makes a failed fetch step's conclusion "success", so
+      # `if: failure()` below never sees it; check the outcomes explicitly.
+      - name: Fail if a pipeline failed
+        if: steps.federal.outcome == 'failure' || steps.state.outcome == 'failure'
+        run: |
+          echo "::error title=update-data partial failure::federal=${{ steps.federal.outcome }} state=${{ steps.state.outcome }}"
+          exit 1
 
       - name: Report failure
         if: failure()

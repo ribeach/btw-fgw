@@ -1,0 +1,5 @@
+# Manual-only scripts, NOT run by the daily Action:
+#   pystatis -> fetch_population.py (caps pandas at ~=2.0 and pulls in requests/tabulate,
+#   so it is kept out of the daily install).
+-r requirements.txt
+pystatis==0.5.5

@@ -9,8 +9,14 @@ import {
   EAST_STATES,
   stateName,
 } from "./state-polling-config.js";
+import { BLOCKS } from "./config.js";
+import { boneAlpha, CHROME_ALPHA } from "./shared.js";
+import { escapeHtml, formatDateShort, formatSigned, isLevel, MINUS } from "./format.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** This page's missing-value glyph (the federal page uses an em dash). */
+const MISSING = "–";
 
 /** Shown wherever a state's numbers come from the last election, not a poll. */
 const FALLBACK_NOTE = "No current survey — showing the last state election result";
@@ -58,8 +64,7 @@ function scaleMax(valueKey) {
 }
 
 function formatDiff(v) {
-  if (!Number.isFinite(v)) return "–";
-  return (v >= 0 ? "+" : "") + v.toFixed(1) + "pp";
+  return formatSigned(v, { suffix: "pp", missing: MISSING });
 }
 
 /** Legend tick label: signed, and only as precise as it needs to be. */
@@ -67,47 +72,164 @@ function formatTick(v) {
   if (v === 0) return "0";
   const abs = Math.abs(v);
   const text = Number.isInteger(abs) ? String(abs) : abs.toFixed(1);
-  return `${v > 0 ? "+" : "−"}${text}`;
+  return `${v > 0 ? "+" : MINUS}${text}`;
 }
 
+/** Poll dates are date-only strings, which formatDateShort reads in UTC. */
 function formatDate(dateStr) {
-  if (!dateStr) return "–";
-  const date = new Date(dateStr);
-  if (Number.isNaN(date.getTime())) {
-    return escapeHtml(dateStr);
-  }
-  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return dateStr ? escapeHtml(formatDateShort(dateStr)) : MISSING;
+}
+
+/**
+ * The "Polled" reading. A fallback state carries its election date in
+ * `poll_date`, which would pass for a poll that never happened; the dagger and
+ * the fallback note already say where its numbers come from.
+ */
+function formatPollDate(state) {
+  return state.is_fallback ? MISSING : formatDate(state.poll_date);
 }
 
 function formatYear(dateStr) {
-  return /^\d{4}/.test(dateStr ?? "") ? dateStr.slice(0, 4) : "–";
+  return /^\d{4}/.test(dateStr ?? "") ? dateStr.slice(0, 4) : MISSING;
 }
 
 function formatPercent(value) {
-  return Number.isFinite(value) ? `${value.toFixed(1)}%` : "–";
+  return Number.isFinite(value) ? `${value.toFixed(1)}%` : MISSING;
 }
 
 /**
  * Tint class for a signed value: `pos` = the left bloc is ahead (red),
  * `neg` = the right bloc is ahead (blue). Same semantics on both maps and in
- * the table; only the palette changed.
+ * the table; only the palette changed. A value that reads 0.0 stays untinted —
+ * neither bloc leads, the same Level rule as the federal lead chart.
  */
 function diffClass(value) {
-  if (!Number.isFinite(value)) return "";
-  return value >= 0 ? "pos" : "neg";
+  if (!Number.isFinite(value) || isLevel(value)) return "";
+  return value > 0 ? "pos" : "neg";
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (ch) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    "\"": "&quot;",
-    "'": "&#39;",
-  }[ch]));
+/**
+ * Direction wording for one map's value, shared by the path labels and the
+ * tooltip so the two cannot disagree: "Left leads" / "Right leads" / "Level"
+ * for the current difference, "to the left" / "to the right" / "no change" for
+ * the shift since the election. Null when there is no value.
+ */
+function directionLabel(valueKey, value) {
+  if (!Number.isFinite(value)) return null;
+  if (valueKey === "change") {
+    if (isLevel(value)) return "no change";
+    return value > 0 ? "to the left" : "to the right";
+  }
+  if (isLevel(value)) return "Level";
+  return value > 0 ? "Left leads" : "Right leads";
+}
+
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 // --- Maps ------------------------------------------------------------------
+
+/**
+ * Paint one state through two independent channels, because a single one has
+ * reportedly failed in the wild: on iOS Safari with a content blocker (AdGuard)
+ * active, every state came out in the asset's baked-in slate while the legend
+ * kept its colours. Stripping the inline style reproduces exactly that symptom;
+ * the extension's actual mechanism is unconfirmed, so defend against both a
+ * stripped style and an injected rule. The presentation attribute survives a stripped or rewritten style attribute;
+ * the !important inline style beats any author stylesheet rule, including an
+ * injected `path { fill: … !important }`. No page rule sets fill on map paths,
+ * so the !important costs nothing. data-fill records the intended colour for
+ * the scoped rule below and for the self-check.
+ */
+function paintState(path, color) {
+  path.dataset.fill = color;
+  path.setAttribute("fill", color);
+  path.style.setProperty("fill", color, "important");
+}
+
+/**
+ * Third paint channel: one !important rule per state, scoped to this map. It
+ * only matters when the inline style is gone AND some other author rule beats
+ * the attribute — a style stripper together with an injected sheet — and the
+ * scoping selector outranks a generic `svg path` rule. The data-map scope is
+ * required: an inlined SVG <style> applies to the whole document, and both maps
+ * use the same state ids.
+ */
+function injectScopedFills(svg, mapKey) {
+  svg.setAttribute("data-map", mapKey);
+  const rules = [...svg.querySelectorAll("path[data-fill]")].map((path) =>
+    `svg[data-map="${mapKey}"] path[data-state-id="${CSS.escape(path.dataset.stateId)}"]` +
+    ` { fill: ${path.dataset.fill} !important; }`
+  );
+  const style = document.createElementNS(SVG_NS, "style");
+  style.textContent = rules.join("\n");
+  svg.insertBefore(style, svg.firstChild);
+}
+
+/** "#rrggbb" → "rgb(r,g,b)", the form computed `fill` takes once spaces go. */
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgb(${n >> 16},${(n >> 8) & 255},${n & 255})`;
+}
+
+function uncoloredStates(svg) {
+  return [...svg.querySelectorAll("path[data-fill]")].filter(
+    (path) => getComputedStyle(path).fill.replace(/\s/g, "") !== hexToRgb(path.dataset.fill)
+  );
+}
+
+/**
+ * Detection only — the paint channels above do the defending. If a user-origin
+ * rule or a script still wins, the map looks like plausible all-slate data next
+ * to a red/blue legend, so say so in words and point at the table, which holds
+ * every value. The check is debounced so it judges after asynchronous rewriters
+ * have run, with a max-wait so a steady stream of mutations cannot starve it,
+ * plus one late re-check for sheets injected after the first pass (those touch
+ * nothing inside the SVG, so the observer never sees them). It only reads, so
+ * observing the mutations cannot loop.
+ */
+function guardFills(container, svg) {
+  let timer = 0;
+  const report = () => {
+    // A retry re-inlines the map into the same container; a detached SVG has no
+    // computed fill and would read as a false failure.
+    if (!svg.isConnected) {
+      observer.disconnect();
+      return;
+    }
+    const wrapper = container.closest(".map-wrapper") ?? container.parentElement;
+    if (!wrapper) return;
+    const bad = uncoloredStates(svg);
+    let note = wrapper.querySelector(".map-color-warning");
+    if (bad.length && !note) {
+      note = document.createElement("p");
+      note.className = "legend-note map-color-warning";
+      note.textContent =
+        "Map colours were blocked by the browser or an extension. Every value is in the table below.";
+      wrapper.appendChild(note);
+      console.warn("State map: fill not applied for", bad.map((p) => p.dataset.stateId).join(", "));
+    } else if (!bad.length && note) {
+      note.remove();
+    }
+  };
+  let pendingSince = 0;
+  const run = () => {
+    timer = 0;
+    pendingSince = 0;
+    report();
+  };
+  const schedule = () => {
+    const now = performance.now();
+    if (!pendingSince) pendingSince = now;
+    clearTimeout(timer);
+    timer = now - pendingSince >= 1000 ? (run(), 0) : setTimeout(run, 300);
+  };
+  const observer = new MutationObserver(schedule);
+  observer.observe(svg, { subtree: true, attributes: true, attributeFilter: ["style", "fill", "class"] });
+  requestAnimationFrame(schedule);
+  setTimeout(report, 2000);
+}
 
 /**
  * Add the diagonal hatch used to mark states with no current survey.
@@ -128,12 +250,75 @@ function injectHatchPattern(svg, patternId) {
   line.setAttribute("y1", "0");
   line.setAttribute("x2", "0");
   line.setAttribute("y2", "6");
-  line.setAttribute("stroke", "rgba(243, 241, 236, 0.5)");
+  line.setAttribute("stroke", boneAlpha(CHROME_ALPHA.hatch));
   line.setAttribute("stroke-width", "1.4");
 
   pattern.appendChild(line);
   defs.appendChild(pattern);
   svg.insertBefore(defs, svg.firstChild);
+}
+
+// --- Map tooltip -------------------------------------------------------------
+// One tooltip serves both maps, and the page-wide dismissal listeners are bound
+// once, so they live at module level rather than inside renderMap.
+
+/** The shared tooltip element, set by renderMap. */
+let tooltipEl = null;
+
+/**
+ * The path the tooltip is pinned to after keyboard focus, or null when a
+ * pointer opened it. Only a keyboard-anchored tooltip follows its shape on
+ * scroll; a pointer-opened one has nothing left to describe once the page moves.
+ */
+let anchoredPath = null;
+
+/** When the last pointer went down on a state, to tell tap/click focus from Tab. */
+let lastPointerDown = -Infinity;
+
+/** A focus event this soon after a pointerdown came from that pointer. */
+const POINTER_FOCUS_WINDOW_MS = 300;
+
+let tooltipDismissBound = false;
+
+function hideTooltip() {
+  if (tooltipEl) tooltipEl.hidden = true;
+  anchoredPath = null;
+}
+
+/** Pin the tooltip beside a shape rather than to a cursor keyboard users lack. */
+function anchorTooltip(path) {
+  const box = path.getBoundingClientRect();
+  positionTooltip(tooltipEl, box.right + 8, box.bottom + 8, box.right);
+}
+
+/**
+ * Page-wide ways out. The tooltip is position:fixed, and a touch has no
+ * pointerleave worth trusting, so without these a tapped state's tooltip stayed
+ * on screen over whatever scrolled beneath it.
+ * - scroll: a keyboard-anchored tooltip follows its shape (Tab onto a state
+ *   below the fold scrolls it into view after the focus event fires); any
+ *   other tooltip is hidden.
+ * - pointerdown anywhere but a state hides it (tap outside).
+ * - Escape hides it wherever focus is, so a hover tooltip is dismissible too.
+ *   This also covers Escape on a focused state, since keydown bubbles.
+ */
+function bindTooltipDismissal() {
+  if (tooltipDismissBound) return;
+  tooltipDismissBound = true;
+  window.addEventListener("scroll", () => {
+    if (!tooltipEl || tooltipEl.hidden) return;
+    if (anchoredPath && anchoredPath === document.activeElement) {
+      anchorTooltip(anchoredPath);
+    } else {
+      hideTooltip();
+    }
+  }, { passive: true, capture: true });
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest?.(".map-container path")) hideTooltip();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideTooltip();
+  });
 }
 
 /**
@@ -150,8 +335,28 @@ export function renderMap(container, svgText, states, valueKey, tooltip) {
   if (!svg) {
     throw new Error("State map SVG did not contain an <svg> element");
   }
-  svg.style.width = "100%";
-  svg.style.height = "auto";
+
+  // The asset ships a global `path { … }` <style>; inlined, it would apply to
+  // every <path> in the document (twice, once per map). style.css already
+  // styles map paths.
+  svg.querySelectorAll("style").forEach((el) => el.remove());
+
+  const max = scaleMax(valueKey);
+  const stateById = Object.fromEntries(states.map((s) => [s.id, s]));
+
+  // Colour first, before any other enhancement, so nothing that throws further
+  // down can leave a state in the asset's placeholder slate. An unknown id gets
+  // the scale's neutral, as a state with no value would.
+  for (const path of svg.querySelectorAll("path[id]")) {
+    // Both maps inline the same file, so the "DE-XX" ids would be duplicated
+    // across the document. Nothing references them by id — the hatch overlay
+    // copies the `d` attribute rather than <use href="#…"> — so the id moves to
+    // a data attribute and the document keeps unique ids.
+    path.dataset.stateId = path.id;
+    path.removeAttribute("id");
+    paintState(path, diffToColor(stateById[path.dataset.stateId]?.[valueKey], max));
+  }
+  injectScopedFills(svg, valueKey);
 
   // position:fixed is only relative to the viewport while no ancestor carries a
   // transform. The tooltip's markup sits inside the page's animated content, so
@@ -160,6 +365,8 @@ export function renderMap(container, svgText, states, valueKey, tooltip) {
   if (tooltip && tooltip.parentNode !== document.body) {
     document.body.appendChild(tooltip);
   }
+  tooltipEl = tooltip;
+  bindTooltipDismissal();
 
   // A group, not an image: role="img" would prune the per-state children and
   // with them every label a keyboard or screen-reader user can reach.
@@ -172,73 +379,76 @@ export function renderMap(container, svgText, states, valueKey, tooltip) {
   const patternId = `hatch-${valueKey}`;
   injectHatchPattern(svg, patternId);
 
-  const max = scaleMax(valueKey);
-  const stateById = Object.fromEntries(states.map((s) => [s.id, s]));
-
   // Hatch overlays are drawn last so no neighbouring state paints over them.
   const hatchLayer = document.createElementNS(SVG_NS, "g");
   hatchLayer.setAttribute("class", "fallback-hatch");
   hatchLayer.setAttribute("aria-hidden", "true");
   hatchLayer.style.pointerEvents = "none";
 
-  const hide = () => { tooltip.style.display = "none"; };
-
-  for (const path of svg.querySelectorAll("path[id]")) {
-    const state = stateById[path.id];
-    // Both maps inline the same file, so the "DE-XX" ids would be duplicated
-    // across the document. Nothing references them by id — the hatch overlay
-    // copies the `d` attribute rather than <use href="#…"> — so the id moves to
-    // a data attribute and the document keeps unique ids.
-    path.dataset.stateId = path.id;
-    path.removeAttribute("id");
+  for (const path of svg.querySelectorAll("path[data-state-id]")) {
+    const state = stateById[path.dataset.stateId];
     if (!state) continue;
 
-    const value = state[valueKey];
-    path.style.fill = diffToColor(value, max);
-
     // Per-state text alternative so the map carries standalone meaning for AT.
-    const titleText = buildMapPathTitle(state, valueKey);
-    const titleEl = document.createElementNS(SVG_NS, "title");
-    titleEl.textContent = titleText;
-    path.insertBefore(titleEl, path.firstChild);
+    // aria-label only: an SVG <title> as well would pop the browser's native
+    // tooltip over the custom one and repeat the label as a description.
     path.setAttribute("role", "img");
-    path.setAttribute("aria-label", titleText);
+    path.setAttribute("aria-label", buildMapPathTitle(state, valueKey));
     // Every state is a tab stop: the maps are the primary reading of this page,
     // and a pointer-only map would hide half of it from keyboard users.
     path.setAttribute("tabindex", "0");
 
     if (state.is_fallback) {
-      path.style.strokeDasharray = "3 2";
+      path.setAttribute("stroke-dasharray", "3 2");
+      // Attribute plus !important inline style, like paintState: an overlay
+      // that lost its fill would default to black and blot out the state.
+      const hatchFill = `url(#${patternId})`;
       const overlay = document.createElementNS(SVG_NS, "path");
       overlay.setAttribute("d", path.getAttribute("d"));
-      overlay.style.fill = `url(#${patternId})`;
+      overlay.setAttribute("fill", hatchFill);
+      overlay.setAttribute("stroke", "none");
+      overlay.style.setProperty("fill", hatchFill, "important");
       overlay.style.stroke = "none";
       overlay.style.pointerEvents = "none";
       hatchLayer.appendChild(overlay);
     }
 
     const show = () => {
-      tooltip.style.display = "block";
       tooltip.innerHTML = buildTooltip(state, valueKey);
+      tooltip.hidden = false;
+    };
+    const showAtPointer = (e) => {
+      show();
+      anchoredPath = null;
+      positionTooltip(tooltip, e.clientX + 14, e.clientY + 14, e.clientX);
     };
 
-    path.addEventListener("mouseenter", show);
-    path.addEventListener("mouseleave", hide);
-    path.addEventListener("mousemove", (e) => {
+    // Pointer events cover mouse, pen and touch alike. Positioning on enter
+    // means the first frame no longer paints at the previous state's spot.
+    path.addEventListener("pointerenter", showAtPointer);
+    path.addEventListener("pointermove", (e) => {
       positionTooltip(tooltip, e.clientX + 14, e.clientY + 14, e.clientX);
     });
+    // A touch fires pointerleave straight after the tap lifts, which would
+    // hide the tooltip the tap just opened; tapping elsewhere dismisses it.
+    path.addEventListener("pointerleave", (e) => {
+      if (e.pointerType !== "touch") hideTooltip();
+    });
+    path.addEventListener("pointerdown", (e) => {
+      lastPointerDown = performance.now();
+      if (e.pointerType === "touch") showAtPointer(e);
+    });
 
-    // Focus mirrors hover, anchored to the shape rather than to a cursor that
-    // keyboard users do not have.
+    // Focus mirrors hover. Keyboard focus anchors to the shape; focus that a
+    // click or tap just caused keeps the pointer position it already has.
     path.addEventListener("focus", () => {
       show();
-      const box = path.getBoundingClientRect();
-      positionTooltip(tooltip, box.right + 8, box.bottom + 8, box.right);
+      if (performance.now() - lastPointerDown > POINTER_FOCUS_WINDOW_MS) {
+        anchoredPath = path;
+        anchorTooltip(path);
+      }
     });
-    path.addEventListener("blur", hide);
-    path.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") hide();
-    });
+    path.addEventListener("blur", hideTooltip);
   }
 
   svg.appendChild(hatchLayer);
@@ -246,8 +456,10 @@ export function renderMap(container, svgText, states, valueKey, tooltip) {
   const wrapper = container.closest(".map-wrapper") ?? container.parentElement;
   if (wrapper) {
     wrapper.querySelector(".map-legend")?.remove();
+    wrapper.querySelector(".map-color-warning")?.remove();
     wrapper.appendChild(buildLegend(valueKey, states.some((s) => s.is_fallback)));
   }
+  guardFills(container, svg);
 }
 
 /**
@@ -329,22 +541,21 @@ function buildLegend(valueKey, hasFallback) {
 }
 
 /**
- * Plain-text label for a single state path (SVG <title> + aria-label).
+ * Plain-text label for a single state path (aria-label).
  * Reuses formatDiff and the tooltip's direction wording, no HTML.
  */
 function buildMapPathTitle(state, valueKey) {
   const value = state[valueKey];
   const label = stateName(state.id, state.name);
   const prefix = state.is_fallback ? `${FALLBACK_NOTE}. ` : "";
-  if (!Number.isFinite(value)) {
+  const direction = directionLabel(valueKey, value);
+  if (!direction) {
     return `${prefix}${label}: no data`;
   }
   const valueStr = formatDiff(value);
-  if (valueKey === "change") {
-    const changeDir = value >= 0 ? "to the left" : "to the right";
-    return `${prefix}${label}: shift ${changeDir} ${valueStr}`;
+  if (valueKey === "change" && !isLevel(value)) {
+    return `${prefix}${label}: shift ${direction} ${valueStr}`;
   }
-  const direction = value >= 0 ? "Left leads" : "Right leads";
   return `${prefix}${label}: ${direction} ${valueStr}`;
 }
 
@@ -352,8 +563,8 @@ function buildTooltip(state, valueKey) {
   const isChange = valueKey === "change";
   const value = state[valueKey];
   const valueStr = formatDiff(value);
-  const direction = Number.isFinite(value) ? (value >= 0 ? "Left leads" : "Right leads") : "No data";
-  const changeDir = Number.isFinite(value) ? (value >= 0 ? "To the left" : "To the right") : "No data";
+  const direction = directionLabel(valueKey, value);
+  const directionText = direction ? capitalize(direction) : "No data";
   const label = escapeHtml(stateName(state.id, state.name));
   const note = state.is_fallback
     ? `<div class="tooltip-note">${escapeHtml(FALLBACK_NOTE)}</div>`
@@ -364,19 +575,21 @@ function buildTooltip(state, valueKey) {
       ${note}
       <div class="tooltip-title">${label}</div>
       <div class="tooltip-row"><span>Change:</span><span class="${diffClass(value)}">${valueStr}</span></div>
-      <div class="tooltip-row"><span>Direction:</span><span>${changeDir}</span></div>
+      <div class="tooltip-row"><span>Direction:</span><span>${directionText}</span></div>
       <div class="tooltip-row"><span>Current:</span><span>${formatDiff(state.diff)}</span></div>
       <div class="tooltip-row"><span>State election ${formatYear(state.election?.date)}:</span><span>${formatDiff(state.election?.diff)}</span></div>
     `;
   } else {
+    // The member lists describe the pipeline's bloc definition; config.js keeps
+    // BLOCKS.members in step with LEFT/RIGHT_PARTY_IDS in fetch_state_data.py.
     return `
       ${note}
       <div class="tooltip-title">${label}</div>
       <div class="tooltip-row"><span>Left–Right:</span><span class="${diffClass(value)}">${valueStr}</span></div>
-      <div class="tooltip-row"><span>${direction}</span></div>
-      <div class="tooltip-row"><span>Left (SPD+Grüne+Linke):</span><span>${formatPercent(state.left)}</span></div>
-      <div class="tooltip-row"><span>Right (CDU/CSU+AfD+FDP):</span><span>${formatPercent(state.right)}</span></div>
-      <div class="tooltip-row"><span>Polled:</span><span>${formatDate(state.poll_date)}</span></div>
+      <div class="tooltip-row"><span>${directionText}</span></div>
+      <div class="tooltip-row"><span>Left (${escapeHtml(BLOCKS.left.members)}):</span><span>${formatPercent(state.left)}</span></div>
+      <div class="tooltip-row"><span>Right (${escapeHtml(BLOCKS.right.members)}):</span><span>${formatPercent(state.right)}</span></div>
+      <div class="tooltip-row"><span>Polled:</span><span>${formatPollDate(state)}</span></div>
     `;
   }
 }
@@ -463,14 +676,18 @@ const TABLE_CAPTION =
  * @param {HTMLElement} [refs.statusEl]    visually-hidden live region for sort announcements
  */
 export function renderTable(el, states, { footnoteEl = null, statusEl = null } = {}) {
+  // `sort` returns the raw value a column orders by, so a new column is one
+  // entry here rather than an edit in two places.
   const columns = [
-    { key: "name", label: "State", fmt: (s) => nameCell(s) },
-    { key: "left", label: "Left %", fmt: (s) => formatPercent(s.left) },
-    { key: "right", label: "Right %", fmt: (s) => formatPercent(s.right) },
-    { key: "diff", label: "Difference", fmt: (s) => `<span class="${diffClass(s.diff)}">${formatDiff(s.diff)}</span>` },
-    { key: "election_diff", label: `State election`, fmt: (s) => `<span class="${diffClass(s.election?.diff)}">${formatDiff(s.election?.diff)}</span>` },
-    { key: "change", label: "Change", fmt: (s) => `<span class="${diffClass(s.change)}">${formatDiff(s.change)}</span>` },
-    { key: "poll_date", label: "Polled", fmt: (s) => formatDate(s.poll_date) },
+    // Sort on the displayed English name so the A–Z order matches what's shown.
+    { key: "name", label: "State", fmt: (s) => nameCell(s), sort: (s) => stateName(s.id, s.name) },
+    { key: "left", label: "Left %", fmt: (s) => formatPercent(s.left), sort: (s) => s.left },
+    { key: "right", label: "Right %", fmt: (s) => formatPercent(s.right), sort: (s) => s.right },
+    { key: "diff", label: "Difference", fmt: (s) => signedCell(s.diff), sort: (s) => s.diff },
+    { key: "election_diff", label: "State election", fmt: (s) => signedCell(s.election?.diff), sort: (s) => s.election?.diff },
+    { key: "change", label: "Change", fmt: (s) => signedCell(s.change), sort: (s) => s.change },
+    // A fallback state shows no poll date, so it sorts as having none.
+    { key: "poll_date", label: "Polled", fmt: formatPollDate, sort: (s) => (s.is_fallback ? null : s.poll_date) },
   ];
 
   const hasFallback = states.some((s) => s.is_fallback);
@@ -482,16 +699,8 @@ export function renderTable(el, states, { footnoteEl = null, statusEl = null } =
       `<span class="visually-hidden"> — ${escapeHtml(FALLBACK_NOTE)}</span>`;
   }
 
-  function getSortValue(s, key) {
-    // Sort on the displayed English name so the A–Z order matches what's shown.
-    if (key === "name") return stateName(s.id, s.name);
-    if (key === "left") return s.left;
-    if (key === "right") return s.right;
-    if (key === "diff") return s.diff;
-    if (key === "election_diff") return s.election?.diff;
-    if (key === "change") return s.change;
-    if (key === "poll_date") return s.poll_date;
-    return 0;
+  function signedCell(value) {
+    return `<span class="${diffClass(value)}">${formatDiff(value)}</span>`;
   }
 
   function compareSortValues(av, bv) {
@@ -528,10 +737,9 @@ export function renderTable(el, states, { footnoteEl = null, statusEl = null } =
     // header the keyboard was on and put it back afterwards.
     const focusedKey = document.activeElement?.closest?.("th[data-key]")?.dataset.key ?? null;
 
+    const sortCol = columns.find((c) => c.key === sortKey) ?? columns[0];
     const sorted = [...states].sort((a, b) => {
-      const av = getSortValue(a, sortKey);
-      const bv = getSortValue(b, sortKey);
-      const cmp = compareSortValues(av, bv);
+      const cmp = compareSortValues(sortCol.sort(a), sortCol.sort(b));
       return sortAsc ? cmp : -cmp;
     });
 
@@ -546,7 +754,7 @@ export function renderTable(el, states, { footnoteEl = null, statusEl = null } =
               const cls = active ? (sortAsc ? "sort-asc" : "sort-desc") : "";
               return `
               <th scope="col" data-key="${c.key}" aria-sort="${ariaSort}" class="${cls}">
-                <button type="button" class="th-sort">${c.label}</button>
+                <button type="button" class="th-sort">${c.label}<span class="sort-glyph" aria-hidden="true"></span></button>
               </th>
             `;
             }).join("")}
@@ -569,8 +777,7 @@ export function renderTable(el, states, { footnoteEl = null, statusEl = null } =
     updateScrollAffordance();
 
     if (announce && statusEl) {
-      const label = columns.find((c) => c.key === sortKey)?.label ?? sortKey;
-      statusEl.textContent = `Sorted by ${label}, ${sortAsc ? "ascending" : "descending"}`;
+      statusEl.textContent = `Sorted by ${sortCol.label}, ${sortAsc ? "ascending" : "descending"}`;
     }
   }
 

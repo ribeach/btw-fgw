@@ -5,15 +5,36 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>German States: Left vs. Right — Sonntagsfrage</title>
   <meta name="description" content="Left–right difference (SPD + Grüne + Linke versus CDU/CSU + AfD + FDP) across the 16 German states, from current dawum.de polling.">
+  <link rel="canonical" href="https://ribeach.github.io/btw-fgw/state-polling.html">
   <meta name="theme-color" content="#080B11">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <meta property="og:site_name" content="Sonntagsfrage">
   <meta property="og:type" content="website">
   <meta property="og:title" content="German States: Left vs. Right">
   <meta property="og:description" content="Left–right difference (SPD + Grüne + Linke versus CDU/CSU + AfD + FDP) across the 16 German states, from current dawum.de polling.">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:url" content="https://ribeach.github.io/btw-fgw/state-polling.html">
+  <meta property="og:image" content="https://ribeach.github.io/btw-fgw/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Sonntagsfrage — German polling, plotted">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="fonts/fira-sans-condensed-700.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="fonts/inter-regular.woff2">
   <link rel="stylesheet" href="css/style.css">
+  <!-- The data fetches and the module graph below are otherwise discovered one
+       import at a time; preloading them puts every request in the first wave.
+       Keep this list in step with the page's import graph. crossorigin makes
+       the as=fetch preload match fetch()'s cors mode so it is reused. -->
+  <link rel="preload" as="fetch" crossorigin href="data/state-polling.json">
+  <link rel="preload" as="fetch" crossorigin href="data/germany-states.svg">
+  <link rel="modulepreload" href="js/state-polling-main.js">
+  <link rel="modulepreload" href="js/state-polling-data.js">
+  <link rel="modulepreload" href="js/state-polling-charts.js">
+  <link rel="modulepreload" href="js/state-polling-config.js">
+  <link rel="modulepreload" href="js/format.js">
+  <link rel="modulepreload" href="js/config.js">
+  <link rel="modulepreload" href="js/shared.js">
+  <link rel="modulepreload" href="js/shell.js">
 </head>
 <body class="state-polling">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -65,7 +86,7 @@
         <p class="maps-key">Red = SPD/Grüne/Linke · Blue = CDU/CSU/AfD/FDP</p>
       </div>
 
-      <div id="map-tooltip" class="map-tooltip" style="display:none;"></div>
+      <div id="map-tooltip" class="map-tooltip" hidden></div>
 
       <div class="chart-container">
         <h2 class="visually-hidden">All states, sortable</h2>
@@ -92,7 +113,7 @@
       <div class="footer-col">
         <p class="eyebrow">Code</p>
         <p><a href="https://github.com/ribeach/btw-fgw" target="_blank" rel="noopener">github.com/ribeach/btw-fgw</a></p>
-        <p>Fira Sans Condensed — SIL OFL 1.1</p>
+        <p>Inter, Fira Sans Condensed — SIL OFL 1.1</p>
         <p>Updated automatically via GitHub Actions</p>
       </div>
     </footer>

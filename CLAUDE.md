@@ -14,12 +14,13 @@ There is no frontend build step and no npm toolchain. The site is plain HTML/CSS
 
 ## Commands
 
-Set up the local Python environment:
+Set up the local Python environment (Python `>= 3.11` is required: `StrEnum` in `fetch_data.py`, and `pystatis`):
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt          # daily pipelines
+pip install -r requirements-manual.txt   # adds pystatis for fetch_population.py
 ```
 
 Refresh federal polling data:
@@ -32,7 +33,10 @@ Refresh state polling data:
 
 ```bash
 python3 scripts/fetch_state_data.py
+python3 scripts/fetch_state_data.py --force   # bypass the dawum change detector
 ```
+
+Use `--force` to regenerate after editing `scripts/state_election_results.json`, `docs/data/population.json` or the weighting code. Because of the output short-circuit, a forced run that changes nothing still writes nothing.
 
 Re-extract demographics data from the Bundeswahlleiterin CSV:
 
@@ -40,7 +44,7 @@ Re-extract demographics data from the Bundeswahlleiterin CSV:
 python3 scripts/extract_demographics.py
 ```
 
-Refresh state population data (manual; needs a GENESIS-Online API token in `.env`):
+Refresh state population data (manual; needs `requirements-manual.txt` and a GENESIS-Online API token in `.env`):
 
 ```bash
 python3 scripts/fetch_population.py
@@ -52,16 +56,20 @@ Run a local dev server:
 python3 -m http.server -d docs
 ```
 
+Always run the scripts as `python scripts/<name>.py` (they import the sibling `_pipeline_io` module); never as `python -m scripts.x`.
+
 There are currently no tests, linters, or build commands.
 
 ## Deployment And Automation
 
-- The site is structured for GitHub Pages from `docs/`.
+- The site is structured for GitHub Pages from `docs/`. Each page's `<head>` carries absolute `canonical` / `og:url` / `og:image` URLs on `https://ribeach.github.io/btw-fgw/` (index → `/btw-fgw/`, the others → `/btw-fgw/<page>.html`) plus `twitter:card` `summary_large_image`; update them if a custom domain (CNAME) is added.
 - `.github/workflows/update-data.yml` runs daily at `06:00 UTC` and also supports manual dispatch.
-- It has a `concurrency` group (`update-data`, `cancel-in-progress: false`) so a manual dispatch and the cron never race, a `timeout-minutes: 15` ceiling, a `git pull --rebase origin main` before pushing, and an `if: failure()` step that emits a `::error` annotation.
-- The workflow uses Python `3.12`, installs from the pinned `requirements.txt` (`pip install -r requirements.txt`), then runs:
-  - `python scripts/fetch_data.py`
-  - `python scripts/fetch_state_data.py`
+- It has a `concurrency` group (`update-data`, `cancel-in-progress: false`) so a manual dispatch and the cron never race, a `timeout-minutes: 15` ceiling, and a `git pull --rebase origin main` before pushing.
+- Least privilege: workflow-level `permissions: {}`; `contents: write` is granted only on the `update-data` job. Actions are pinned to full commit SHAs with version comments (`actions/checkout` v7.0.1, `actions/setup-python` v7.1.0); `.github/dependabot.yml` bumps `github-actions` and `pip` weekly.
+- The workflow uses Python `3.12` (`setup-python` with `cache: pip` keyed on `requirements.txt`), installs `pip install -r requirements.txt` (no `pystatis`), then runs:
+  - `python scripts/fetch_data.py` (`id: federal`)
+  - `python scripts/fetch_state_data.py` (`id: state`)
+- Both fetch steps have `continue-on-error: true`, so one upstream failing does not block the other pipeline's commit (each script writes only after its own guards pass). A final `Fail if a pipeline failed` step (either step's outcome is `failure`) emits `::error title=update-data partial failure::federal=... state=...` and exits 1, so the run still goes red; the `if: failure()` `Report failure` step (the notification hook point) is kept and also fires then.
 - If data changed, it commits:
   - `docs/data/polling.json`
   - `docs/data/state-polling.json`
@@ -75,18 +83,20 @@ The demographics JSON and the population JSON are committed to the repo but are 
 
 ## Data Pipelines
 
+`scripts/_pipeline_io.py` is the shared I/O module for all four scripts: `REPO_ROOT`, `DATA_DIR`, `SHRINK_RATIO` (`0.9`), `utc_stamp()`, `read_json`/`read_text` (always UTF-8), `guard_write` (the non-empty / no-shrink guard; the only copy), `write_json(path, payload, *, ensure_ascii)` (indent 2, no trailing newline, creates parent dirs; `polling.json` uses `ensure_ascii=True`, the other JSON files `False` — keep that or the committed bytes churn) and `get_with_retries` (3 attempts, 2s/5s backoff, retries transport errors and 5xx, never 4xx).
+
 ### 1. Federal polling (`scripts/fetch_data.py`)
 
 - Downloads the Excel workbook from Forschungsgruppe Wahlen:
   - `https://www.forschungsgruppe.de/.../1_Projektion_1.xlsx`
-- Discovers the workbook link from `INDEX_URL` (the filename churns upstream) and pins the resolved/redirected host to `forschungsgruppe.de` before trusting the bytes.
+- Discovers the workbook link from `INDEX_URL` (the filename churns upstream) and pins the resolved/redirected host to `forschungsgruppe.de` before trusting the bytes. Both GETs go through `get_with_retries`.
 - No ETag cache: it always downloads, then skips the write when the freshly parsed records equal the committed `docs/data/polling.json` (no `.etag` file, no `304` branch).
 - Locates the header row by scanning each sheet for one containing both `CDU/CSU` and `SPD`, then matches party columns by header label (tolerant of sheet renames, row shifts, and reordered columns); the leftmost remaining non-empty column is the date.
 - Maps Excel headers to the JSON keys:
   - `cdu`, `spd`, `gruene`, `fdp`, `linke`, `piraten`, `afd`, `fw`, `bsw`
 - Coerces party cells to numeric, warns to stderr on present-but-blank cells (within a party's active span) and on rows summing `>100`, then computes `sonstige` as `100 - sum(other parties)` clipped at `0`.
 - Prepends committed historical rows from `docs/data/pre-polling.json`, filtering out rows that overlap the fetched Excel series (and logging how many fetched rows were dropped).
-- Routes the write through a non-empty / no-shrink guard, and writes `docs/data/polling.json` with top-level shape:
+- `write_output` refuses (exit 1) an empty or shrunken series (`guard_write`) and also a series whose latest projection date would move backwards vs the committed file (`latest projection regressed from X to Y`). It writes `docs/data/polling.json` with top-level shape:
   - `updated`
   - `source`, `license`
   - `data: [{ date, cdu, spd, ... }]`
@@ -96,26 +106,38 @@ Important implementation detail: the script uses `StrEnum`, so local runs expect
 
 ### 2. State polling (`scripts/fetch_state_data.py`)
 
-- Fetches:
+- Order: change detector → fetch → validate payload → compute → guards → compare with committed output → write `state-polling.json` → write detector.
+- Fetches (via `get_with_retries`):
   - `https://api.dawum.de/newest_surveys.json`
   - `https://api.dawum.de/last_update.txt`
-- Uses `docs/data/state-polling.last_update.txt` as a lightweight change detector.
+- Uses `docs/data/state-polling.last_update.txt` as a lightweight change detector (`--force` bypasses it). The persisted timestamp prefers `Database.Last_Update` from `newest_surveys.json`, falling back to `last_update.txt`; if `last_update.txt` cannot be fetched the run still proceeds, and the detector is written only when a timestamp is known (never as `unknown`).
 - Computes a weighted average per Bundesland across recent state surveys:
-  - per-state survey weight = `sqrt(sample_size) * 0.5^(age_days/30)`
-- The top-level **summary** stats (`avg_diff`, `west_avg`, `east_avg`) are weighted differently — by each state's population from `docs/data/population.json` (falling back to a weight of `1.0` per state when that file is absent). This is distinct from the per-state survey weighting above.
+  - per-state survey weight = `sqrt(sample_size) * 0.5^(age_days/30)` — `survey_weight()` with `SURVEY_HALFLIFE_DAYS = 30` and `DEFAULT_SAMPLE_SIZE = 1000` for a missing/non-numeric sample size; the halflife is also quoted in `state-polling.html`'s Method footer
+- Survey dates: unparseable or more-than-1-day-future dates are skipped with a WARN (not clamped), age is clamped at `0`, `poll_date` is the latest valid date, and the election recency filter (surveys after the state's last election) compares parsed dates. A state whose surveys all fail validation uses the election fallback.
+- The top-level **summary** stats (`avg_diff`, `west_avg`, `east_avg`) are weighted differently — by each state's population from `docs/data/population.json`. If that file is absent, or present but not holding exactly the 16 state ids (the latter WARNs), every state gets an equal weight of `1.0`. This is distinct from the per-state survey weighting above.
 - Defines:
   - left = `SPD + Grüne + Linke`
   - right = `CDU/CSU + AfD + FDP`
+  - `diff` = difference of the rounded blocs, `round(round(left,1) - round(right,1), 1)` — the same convention as the fallback path and the federal lead table
+- dawum party ids outside LEFT/RIGHT and `KNOWN_NEUTRAL_PARTY_IDS` trigger a one-time WARN (an untriaged new party); `16` = BIW (Bürger in Wut) and `29` = Thüringen.Gerecht are known-neutral (catalog checked 2026-12-13).
 - FDP is often not reported separately in state polls (folded into Sonstige). A survey without an FDP figure gets an imputed one — the weighted mean FDP share of that state's surveys that report it, else FDP's share at the last state election (`components.right.FDP` in `scripts/state_election_results.json`) — capped at that survey's own Sonstige figure. Without this the right bloc would be understated against an election baseline that always includes FDP.
 - Falls back to `scripts/state_election_results.json` if a state has no current surveys; each state object carries an `is_fallback` boolean marking whether it came from that stale-election fallback vs. live surveys.
-- Asserts exactly 16 states and routes the write through the non-empty / no-shrink guard.
+- Guards — exit 1 with no write (neither `state-polling.json` nor `last_update.txt`) when the dawum payload has no non-empty `Surveys` object, when no survey belongs to a state parliament, when the state count is not 16, when 0 states are live (non-fallback), or when more than `MAX_LIVE_STATE_DROP` (`3`) states that were live in the committed file are now on the fallback with an unchanged `election.date`. States whose baseline moved are exempt (moving a baseline forward is an expected drop), so a batch edit of several baselines in `state_election_results.json` is not refused; the 0-live check has no exemption and `--force` bypasses neither. (A count-based no-shrink guard cannot work here: all 16 states always exist.)
+- Short-circuit (mirrors federal): if `states`, `summary` and `source` equal the committed file, neither the JSON nor the detector is written. `updated` therefore means the last data change, not the last check. The detector advances only when `state-polling.json` is rewritten, so it short-circuits only while dawum's global `Last_Update` (which also moves for Bundestag/EU surveys) is unchanged since the last state-data write; on other days every run does the full fetch and compares against the committed file. Deliberate: writing the detector on the skip path would bring back a daily one-line commit.
 - Writes `docs/data/state-polling.json` with:
   - `updated`
   - `source`
   - `summary`
   - `states` (each with `is_fallback`)
 
-The state page also depends on the committed map asset `docs/data/germany-states.svg`.
+`scripts/state_election_results.json` is hand-maintained from official final results (`verified_on` at the top; each state has `date`, `vote_basis`, `left`/`right` as the rounded sums of one-decimal `components`). Optional per-state fields, ignored by the frontend:
+
+- `next_election` — ISO date, set only where officially scheduled (currently HB `2027-05-30`, NI `2027-09-26`, NW `2027-04-25`, SL `2027-04-18`, SH `2027-04-18`)
+- `term_years` — legislative term, default `5` (HB: `4`)
+
+After loading it, `warn_stale_baselines()` prints a warn-only `::warning::{id} election baseline {date} is past its next election ({deadline}); update state_election_results.json` once today passes the deadline: `next_election` if it is after `date`, otherwise `date + term_years + 60 days`. A `next_election <= date` is ignored with a WARN. When replacing a baseline with a new election, also update or remove its `next_election`, then run `fetch_state_data.py --force` — never hand-edit `state-polling.json`.
+
+The state page also depends on the committed map asset `docs/data/germany-states.svg`. It bakes `fill="#475569"` on every path on purpose — the achromatic last resort if every paint channel fails (an unpainted path would render black). Its embedded global `<style>` is stripped at runtime by `renderMap`.
 
 ### 3. Demographics (`scripts/extract_demographics.py`)
 
@@ -133,9 +155,9 @@ Treat `docs/data/demographics.json` as the frontend source of truth. Any regener
 
 ### 4. Population (`scripts/fetch_population.py`)
 
-- **Manual** script — NOT run by the daily Action.
-- Fetches official state population (Destatis table `12411-0010`) via the `pystatis` library, which needs a GENESIS-Online API token in `.env` as `PYSTATIS_GENESIS_API_USERNAME`.
-- Writes `docs/data/population.json` with top-level `updated`, `source`, `license`, and `data` (`{ "DE-XX": int }` per state) through the non-empty / no-shrink guard.
+- **Manual** script — NOT run by the daily Action. Install `requirements-manual.txt` first.
+- Fetches official state population (Destatis table `12411-0010`) via the `pystatis` library, which needs a GENESIS-Online API token as `PYSTATIS_GENESIS_API_USERNAME`. Its built-in `.env` loader skips blank and `#` lines, strips `export `, whitespace and quotes, and never overrides a variable already set in the shell.
+- Writes `docs/data/population.json` with top-level `updated` (date only), `source`, `license`, and `data` (`{ "DE-XX": int }` per state) through the non-empty / no-shrink guard.
 - Drives the population-weighted summary stats on the state-polling page (see the State polling section above).
 - Currently stale at `2024-12-31`; refresh annually.
 
@@ -145,15 +167,29 @@ Treat `docs/data/demographics.json` as the frontend source of truth. Any regener
 
 The design direction is "election night, printed": chrome is achromatic (ink surfaces, bone text) and **color only ever encodes data** — a party, a bloc, or the diverging map scale. Do not introduce chromatic UI accents.
 
-- `docs/css/style.css` contains the shared styling for all three pages, including the design tokens in `:root` (ink/bone colors, 4px spacing scale, type scale) and the flat `.panel` treatment. Panels are opaque on purpose — the old glassmorphism washed out whenever the backdrop failed.
+- `docs/css/style.css` contains the shared styling for all three pages, including the design tokens in `:root` (ink/bone colors, `--tint-left`/`--tint-right` text-only bloc tints, 4px spacing scale, type scale). There is no `.panel` class: the flat panel treatment is `.chart-container` / `.selections-panel`. Panels are opaque on purpose — the old glassmorphism washed out whenever the backdrop failed. `.site-header` and `.party-pill.checked` carry plain `rgba` fallbacks before their `color-mix()` backgrounds (Safari < 16.2).
 - `docs/js/config.js` is the shared federal-party config:
   - labels and official party colors (semantic — never re-hue; `cdu`/`bsw` have `lineColor` escapes for dark-surface contrast only)
   - `BLOC_COLORS` (left = red `#D92121`, right = blue `#004B87`) — shared by the federal lead and blocks charts AND the state maps; the two pages must never disagree on bloc polarity again
-  - block membership, election marker dates, EWMA halflife (`30` days)
-- `docs/js/shared.js` — Plotly theme/config (reads CSS tokens at module load; modebar is hover-only) plus the pixel-based end-label engine (`layoutEndLabels`, `buildEndLabelAnnotations`, `inlineEndLabel`, `measureRightMargin`) used by the federal and demographics charts.
-- `docs/js/shell.js` — `renderSpectrum()` fills the masthead spectrum bar; each page feeds its own stat (federal: latest projection; demographics: 2025 election result; state: unweighted 16-state mean) with a mandatory caption, so the differing numbers are labeled.
-- All three pages share the same shell: skip link, sticky masthead (wordmark "Sonntagsfrage", underline nav with `aria-current`, `#status` stamp, spectrum bar), and a 3-column Data / Method / Code footer. Edit the shell in all three HTML files together.
-- `docs/fonts/` (Inter + Fira Sans Condensed 700, SIL OFL 1.1 — display face for headlines/numerals only) and `docs/js/vendor/plotly.min.js` are self-hosted. `docs/favicon.svg` is the bloc-band mark.
+  - block membership: `blocMembers(block)` (PARTY_CONFIG keys in that bloc, PARTY_CONFIG order) is the single membership rule; `BLOCKS[*].members` is the human-readable list (`CDU/CSU + AfD + FDP`, `SPD + Grüne + Linke`, `BSW + Others`) from which the `BLOCKS` labels and the state tooltip labels are built. It must match `LEFT/RIGHT_PARTY_IDS` in `scripts/fetch_state_data.py`; the static HTML copy (index.html panel-notes, state-polling.html Method footer) still needs a hand edit when the blocs change
+  - election marker dates, EWMA halflife (`30` days)
+- `docs/js/format.js` — pure formatters, no DOM: `MINUS` (U+2212), `escapeHtml`, `isLevel(value, digits=1)`, `formatSigned(value, { digits=1, suffix='', missing='—' })` (unsigned when it rounds to zero), `toDate(value)` (valid `Date` or `null`), `formatDateShort`/`formatDateLong` (`en-GB`; an unparseable string comes back unchanged, an invalid `Date`/`null` as `''`). Time-zone rule: `YYYY-MM-DD` strings are always formatted in UTC; `Date` objects built from date-only strings (every poll date from `loadPollingData`) need `{ utc: true }`; full timestamps such as `updated` default to local time. Each page keeps its own missing glyph (federal tables `—`; state page and demographics table `–`).
+- `docs/js/shared.js`:
+  - Plotly theme/config, reading CSS tokens at module load. `chartTheme(isMobile, touch=false)` sets `dragmode:false` and `fixedrange` on both axes when `touch` (Plotly's drag handler would otherwise `preventDefault` touchmove and trap page scroll); `plotlyConfig(touch=false)` hides the modebar on touch layouts and shows it on hover otherwise. `isTouchLayout()` (≤768px or `pointer: coarse`), `isMobileViewport()`, `lineWidth(isMobile)`, `FALLBACK_CONTAINER_HEIGHT_PX` (`450`), `ensurePlotly()`.
+  - Chrome colors: `withAlpha`, `boneAlpha(a)`, `CHROME_ALPHA` (`rule .32 < zero .40 < spike .45`, `hatch .5`, `label .55`), `SPIKE_COLOR`, and `BLOC_TEXT_COLORS` (text-only tints from `--tint-left`/`--tint-right`, neutral `--bone-dim`; must stay 6-digit hex).
+  - The pixel-based end-label engine (`layoutEndLabels`, `buildEndLabelAnnotations`, `inlineEndLabel`, `measureRightMargin`) used by the federal and demographics charts.
+  - Page plumbing: `fetchJson`/`fetchText` (shared private `fetchOk`, message `Failed to load ${url}: ${status}`), `getStatusEls`, `showLoading`, `showStatus`, `showError(statusEl, errorEl, msg, init)` (its Try again button moves focus to `#main`, hides the banner via `hideError`, then calls `init` — pages pass `init` directly), `hideError`, `onWidthChange(callback, delayMs=0)` (width-only resize guard, optional debounce).
+- Each loader owns its shape validation and throws a readable message: `data.js` (`Polling dataset is empty`), `state-polling-data.js` (`State polling dataset is empty`; only a `console.warn` when there are not 16 states), `demographics-data.js` (`Demographics dataset is empty`).
+- `docs/js/chart-table.js` — the federal "View the numbers" tables (`renderChartTable`, `formatShare`, `indexAtOrBefore`) plus the DOM helpers `tableCell` and `hiddenCaption`, which `demographics-charts.js` reuses. `charts.js` re-exports `renderChartTable`, so `main.js` imports it from there.
+- `docs/js/shell.js` — `renderSpectrum()` fills the masthead spectrum bar; each page feeds its own stat (federal: latest projection; demographics: 2025 election result; state: unweighted 16-state mean) with a mandatory caption, so the differing numbers are labeled. `.spectrum`/`.spectrum-readout` ship `hidden` but stay laid out (`visibility:hidden` via `[hidden]{display:…!important}`), so the reveal causes no layout shift; the readout reserves one line, and two only below the width where that page's fixed caption actually wraps (per-page breakpoints keyed on the body class: `federal`, `demographics`, `state-polling`); the wipe animation is gated on `.spectrum:not([hidden])`. After a failed load, `showError` sets `.load-failed` on `<body>` (cleared by `hideError`, which the retry runs first) and the hidden band collapses to `display:none`.
+- All three pages share the same shell: skip link, sticky masthead (wordmark "Sonntagsfrage", underline nav with `aria-current`, `#status` stamp, spectrum bar), and a 3-column Data / Method / Code footer. Edit the shell in all three HTML files together. Status stamp: federal and state show `Data updated: <long date>` (or `Data loaded` when `updated` is invalid); demographics shows `Election statistics <first>–<last>`, derived from the data and kept no longer than the federal stamp so the masthead does not wrap. `.stamp` has a measured `min-width` (`20.75em`, the longest `Data updated: 30 September …`; `18.75em` on demographics) and right-aligns its content, so the narrow `Loading data…` stamp already occupies the final footprint and the settle does not wrap the masthead and shift the page.
+- Each page's `<head>` preloads `fonts/fira-sans-condensed-700.woff2` and `fonts/inter-regular.woff2` (not inter-bold), its data files via `preload as=fetch crossorigin` (`crossorigin` is required so the preload matches `fetch()`'s cors mode and is reused), and a `modulepreload` list that mirrors the page's full transitive import graph — update it whenever imports change:
+  - index: `main`, `data`, `charts`, `chart-table`, `format`, `config`, `shared`, `shell`; `data/polling.json`
+  - demographics: `demographics-main`, `demographics-data`, `demographics-charts`, `demographics-config`, `chart-table`, `data`, `format`, `config`, `shared`, `shell`; `data/demographics.json`
+  - state: `state-polling-main`, `state-polling-data`, `state-polling-charts`, `state-polling-config`, `format`, `config`, `shared`, `shell`; `data/state-polling.json`, `data/germany-states.svg`
+- Plotly loads with `<script defer>` in `<head>` on index.html and demographics.html. Never `async`: the deferred classic script must run before the page module calls `ensurePlotly()`.
+- `docs/fonts/` (Inter + Fira Sans Condensed 700, SIL OFL 1.1 — display face for headlines/numerals only; licences in `OFL-Inter.txt` and `OFL-FiraSans.txt`) and `docs/js/vendor/plotly.min.js` (v2.35.3, MIT licence in `plotly.LICENSE.txt`) are self-hosted. The footer credit in all three pages reads `Inter, Fira Sans Condensed — SIL OFL 1.1`. `docs/favicon.svg` is the bloc-band mark.
+- `docs/og-image.png` (1200×630) is the shared social card: ink background, the favicon bloc band, the SONNTAGSFRAGE wordmark and the tagline. It was rendered from a throwaway HTML page using the site's fonts and tokens; regenerate it the same way if the wordmark or palette changes.
 
 ### Federal polling page
 
@@ -163,24 +199,28 @@ Entry point and modules:
 - `docs/js/main.js`
 - `docs/js/data.js`
 - `docs/js/charts.js`
+- `docs/js/chart-table.js`
 - `docs/js/config.js`
 
 Behavior:
 
 - Loads `docs/data/polling.json`
-- Converts date strings to `Date`
-- Computes block totals dynamically from `PARTY_CONFIG.block`
+- Converts date strings to `Date` (UTC midnight)
+- Computes block totals dynamically via `blocMembers`
 - Renders three Plotly charts, top to bottom:
-  - left-vs-right lead — smoothed left bloc minus smoothed right bloc in percentage points (positive = left leads, the same sign convention as the state page's `diff`), red above / blue below a symmetric zero-centred axis; its table's election rows are the difference of the rounded official bloc sums
+  - left-vs-right lead — smoothed left bloc minus smoothed right bloc in percentage points (positive = left leads, the same sign convention as the state page's `diff`), red above / blue below a symmetric zero-centred axis; a lead that rounds to zero is "Level" in neutral; its table's election rows are the difference of the rounded official bloc sums
   - political blocks
-  - major parties
+  - major parties — each party is drawn only across its polled span (first to last non-zero reading) with the EWMA seeded from the first reading; endpoint hover rows carry `(first polled …)` / `(last polled …)`, and a party no longer polled (BSW since 2025-09-19) shows `—` in the table's Latest row. Interior zeros (e.g. FDP 2025-10-24 to 2026-03-27) are still drawn as 0
 - Applies EWMA smoothing with a 30-day halflife
 - Shows election markers from `ELECTION_DATES`
 - Uses mobile/desktop layout differences at `768px`
+- Plotly x values are zone-less ISO strings (`toPlotlyDates`: `date.toISOString().slice(0,23)`) on an explicit `type:'date'` axis, and the range is built the same way. Plotly treats `Date` objects AND bare numbers as local time, which would shift every UTC-midnight poll to the previous day west of Greenwich. The `xaxis.hoverformat` is `%-d %b %Y`, so the unified hover header names the day.
+- `layout.uirevision = containerId`, so legend-hidden series survive the resize re-render; `syncEndLabels(gd)` rebuilds the gutter labels from the visible traces (on restyle, and after react when a trace is legendonly). `endLabelEntries` stay index-aligned with traces; a `null` `yValue` means no gutter label.
+- Gutter end labels use `BLOC_TEXT_COLORS` (text-only tints), never `BLOC_COLORS` — blocs chart left/right/neutral, the lead label via `leadTextColor`; lines, fills and lead markers keep `BLOC_COLORS`.
 
 `MAJOR_PARTIES` in `docs/js/config.js` controls which parties appear in the party chart.
 
-`ELECTION_RESULTS` in `docs/js/config.js` holds the official Bundeswahlleiterin final Zweitstimmen share for each `ELECTION_DATES` entry — `cdu` is CDU/CSU combined from absolute vote counts, 2021 is the re-determined result after the Berlin partial repeat, and 2025 `bsw` is stored as `4.98` (officially 4.981, deliberately sub-threshold so it can never render as `5.0`). The values are fact-checked; never hand-edit them. The "View the numbers" tables render their election rows from this table — parties at stored precision, blocs as one-decimal sums of the member parties with "other" the remainder of the rounded blocs so every row totals exactly 100 — while the `Latest ·` row (always present) carries the smoothed EWMA values; the two are different numbers by design. `config.js` runs a module-load validation (console.warn only, never throw — the page must render on election night): `ELECTION_RESULTS` keys must appear in `ELECTION_DATES`, dates without results are flagged (their rows render em dashes), and 2025 `bsw >= 5` trips the sub-threshold warning. Small divergences from the demographics page for 2021 (originally-published vs re-determined) and 2025 (component-sum vs combined-count) are expected and correct — that page derives from the as-published RWS CSV (`docs/data/demographics.json`), which stays untouched.
+`ELECTION_RESULTS` in `docs/js/config.js` holds the official Bundeswahlleiterin final Zweitstimmen share for each `ELECTION_DATES` entry — `cdu` is CDU/CSU combined from absolute vote counts, 2021 is the re-determined result after the Berlin partial repeat, and 2025 `bsw` is stored as `4.98` (officially 4.981, deliberately sub-threshold so it can never render as `5.0`). The values are fact-checked; never hand-edit them. The "View the numbers" tables render their election rows from this table via `officialValue(key, dateStr)` in `data.js` — parties at stored precision, blocs (from `blocMembers`) as one-decimal sums of the member parties with "other" the remainder of the rounded blocs so every row totals exactly 100, and lead = rounded left − rounded right — while the `Latest ·` row (always present) carries the smoothed EWMA values; the two are different numbers by design. `config.js` runs a module-load validation (console.warn only, never throw — the page must render on election night): `ELECTION_RESULTS` keys must appear in `ELECTION_DATES`, dates without results are flagged (their rows render em dashes), and 2025 `bsw >= 5` trips the sub-threshold warning. Small divergences from the demographics page for 2021 (originally-published vs re-determined) and 2025 (component-sum vs combined-count) are expected and correct — that page derives from the as-published RWS CSV (`docs/data/demographics.json`), which stays untouched.
 
 ### Demographics page
 
@@ -202,6 +242,10 @@ Behavior:
   - one or more parties
 - `union` is a virtual frontend-only party combining `CDU + CSU`
 - Missing age buckets create chart gaps; missing party values within an existing row are treated as `0`
+- The chart and table use `getAxisYears(data, ELECTION_DATES)`, so election years without a representative statistic (1994, 1998) appear as line gaps and `–` table rows, and the table caption names them
+- After removing a selection, focus moves to the remove button now at that index (or `#add-selection` when only one card is left, whose remove button is disabled)
+- Checked party pills use bone text; party identity is carried by the border, the `color-mix` tint and the dot (party colours as text failed AA)
+- `demographics-main.js` writes the data's year range into `#demographics-range` (panel-note)
 - Renders a single Plotly line chart with configurable selections
 
 ### State polling page
@@ -225,19 +269,33 @@ Behavior:
   - a sortable table
 - Uses direct DOM/SVG manipulation rather than Plotly for the maps
 - Colors are derived from a diverging scale centered at `0` (bloc endpoints from `BLOC_COLORS` in `config.js`; sqrt transfer), with **separate domains per map** — ±45pp for current polling, ±25pp for change — and each map's discrete legend is generated in JS from the same `diffToColor` function so legend and fills cannot drift
-- States with `is_fallback: true` are hatched on the maps and daggered/dimmed in the table — keep that marking when touching the render path
-- The maps are keyboard-operable (focusable paths, Escape hides the tooltip) and the table preserves sort focus and announces sorts via a live region — these are deliberate a11y contracts, not decoration
+- Map colour is defence in depth (after a reported iOS Safari + AdGuard all-gray map; stripping the inline style reproduces the symptom, the extension's exact mechanism is unconfirmed); keep every channel when touching `renderMap`:
+  - `renderMap` strips the asset's `<style>`, then paints first, before any other enhancement, moving each `id` to `data-state-id`
+  - `paintState` sets `data-fill`, the `fill` presentation attribute and an inline `fill … !important`
+  - `injectScopedFills` adds a per-map scoped SVG `<style>` (`svg[data-map="diff"|"change"] path[data-state-id=…] { fill: … !important }`)
+  - `guardFills` is a detection-only, debounced (300ms, 1s max-wait, plus one late re-check at 2s for sheets injected after the first pass), read-only self-check: if computed fills don't match `data-fill` it appends an achromatic `.map-color-warning` note ("Map colours were blocked by the browser or an extension. Every value is in the table below.") and logs `State map: fill not applied for …`
+- States with `is_fallback: true` are hatched on the maps and daggered/dimmed in the table — keep that marking when touching the render path. Hatch overlays are painted with a `fill` attribute plus an inline `!important` fill (`url(#hatch-diff|change)`) so a stripped style can't turn them black; the dashed outline is a `stroke-dasharray` attribute. Fallback states show `–` in the Polled column and tooltip and sort as having no poll date
+- Signed values use `format.js`: U+2212 minus, and anything that rounds to zero is unsigned (`0.0pp`), untinted and worded "Level" / "no change" (the same rule as the federal lead chart). The missing glyph is an en dash `–`
+- The maps are keyboard-operable and the table preserves sort focus and announces sorts via a live region — these are deliberate a11y contracts, not decoration:
+  - Each state path has `role="img"`, `tabindex="0"` and an `aria-label`; there are no SVG `<title>`s (they duplicated the label and popped a native tooltip over the custom one)
+  - `#map-tooltip` uses the `hidden` attribute and is driven by pointer events (touch `pointerleave` is ignored). Page-wide dismissal listeners are bound once: a capture scroll listener re-anchors a keyboard-focused tooltip to its shape and hides a pointer-opened one, `pointerdown` outside a state hides it, and Escape anywhere hides it. Focus within 300ms of a `pointerdown` keeps the pointer position; keyboard focus anchors beside the shape
+  - Each column in `renderTable` carries its own `sort` accessor. The sort glyph is an `aria-hidden` `span.sort-glyph` inside the header button, styled via `.th-sort .sort-glyph::after`, so it stays out of the accessible name
+- CLS reservations: `.map-container` has `aspect-ratio: 500 / 600` (the SVG viewBox) and `.map-container:empty` reserves the legend slot; `.segment-bar:empty` reserves measured heights (127px; ≤1100px 143px; ≤976px 171px; ≤768px 224px; ≤590px 256px; ≤529px 283px — measured against the current data's card text; residual drift below ~375px accepted). Under `body.load-failed` these reservations are released so a failed load leaves no blank panels
+- `style.css` has a single State polling section. Within it, `path:focus-visible` must stay after `path:hover`, and `.map-color-warning` after `.legend-note` (the warning element carries both classes)
 
-All three pages are in English. The state page's UI copy is English while German party names (`SPD`, `Grüne`, `Die Linke`, `AfD`, `CDU/CSU`, `FDP`) stay as-is, matching `docs/js/config.js`. Bundesland names are anglicized in the frontend only: `STATE_NAMES` in `state-polling-config.js` maps each `DE-XX` id to its English display name (`DE-BY` → `Bavaria`), and `stateName(id, fallback)` is the single accessor used by the table, tooltips, SVG `<title>`s, and summary cards. This mapping deliberately lives in the frontend and not in the pipeline. The German `name` in `docs/data/state-polling.json` originates in the committed, hand-maintained `scripts/state_election_results.json` and is copied through by `scripts/fetch_state_data.py` (dawum only supplies a `Shortcut` abbreviation as a fallback that never fires in practice). Those names stay German so they keep matching the official election records they were transcribed from; display language is a frontend concern. `stateName` falls back to the JSON's German `name` for an unknown id. Dates use the `en-GB` locale and name sorting uses `localeCompare(..., "en")` on the English display name, so the visible A–Z order matches what is rendered.
+All three pages are in English. The state page's UI copy is English while German party names (`SPD`, `Grüne`, `Die Linke`, `AfD`, `CDU/CSU`, `FDP`) stay as-is, matching `docs/js/config.js`. Bundesland names are anglicized in the frontend only: `STATE_NAMES` in `state-polling-config.js` maps each `DE-XX` id to its English display name (`DE-BY` → `Bavaria`), and `stateName(id, fallback)` is the single accessor used by the table, tooltips, map-path `aria-label`s, and summary cards. This mapping deliberately lives in the frontend and not in the pipeline. The German `name` in `docs/data/state-polling.json` originates in the committed, hand-maintained `scripts/state_election_results.json` and is copied through by `scripts/fetch_state_data.py` (dawum only supplies a `Shortcut` abbreviation as a fallback that never fires in practice). Those names stay German so they keep matching the official election records they were transcribed from; display language is a frontend concern. `stateName` falls back to the JSON's German `name` for an unknown id. Dates use the `en-GB` locale and name sorting uses `localeCompare(..., "en")` on the English display name, so the visible A–Z order matches what is rendered.
 
 ## Dependencies
 
-`requirements.txt` is fully pinned (`==`) and contains:
+Top-level packages are pinned (`==`); transitive dependencies are not locked.
 
-- `httpx` — used by the daily Action (federal + state fetch)
-- `pandas` — used by the daily Action (federal Excel parsing)
-- `openpyxl` — used by the daily Action (Excel engine for pandas)
-- `pystatis` — **manual-only**, used solely by `scripts/fetch_population.py`; the daily Action installs it but never invokes it
+`requirements.txt` (daily Action) contains:
+
+- `httpx` — federal + state fetch
+- `pandas` — federal Excel parsing
+- `openpyxl` — Excel engine for pandas
+
+`requirements-manual.txt` (`-r requirements.txt` + `pystatis==0.5.5`) is for the manual `scripts/fetch_population.py` and is not installed by the Action. `pystatis` requires `pandas~=2.0`, so a pandas 3 bump needs pystatis checked too.
 
 (`pdfplumber` was removed when the demographics extractor migrated from the PDF to the labeled CSV.)
 

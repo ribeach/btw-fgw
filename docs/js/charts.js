@@ -13,37 +13,41 @@ import {
   BLOCKS,
   BLOC_COLORS,
   ELECTION_DATES,
-  ELECTION_RESULTS,
   Y_AXIS_HEADROOM,
-  MOBILE_BREAKPOINT_PX,
 } from "./config.js";
 import { computeRollingAverage } from "./data.js";
 import {
   CHART_FONT,
+  CHROME_ALPHA,
+  BLOC_TEXT_COLORS,
+  FALLBACK_CONTAINER_HEIGHT_PX,
+  boneAlpha,
   chartTheme,
   plotlyConfig,
+  isMobileViewport,
+  isTouchLayout,
+  lineWidth,
   layoutEndLabels,
   buildEndLabelAnnotations,
   measureRightMargin,
   ensurePlotly,
 } from "./shared.js";
+import { MINUS, formatDateShort, formatSigned, isLevel } from "./format.js";
+
+// The tables moved to chart-table.js; re-exported so main.js keeps one import.
+export { renderChartTable } from "./chart-table.js";
 
 // Election rules and their year labels are chrome, not data: bone ink, dotted
 // so they read as event references and can never be mistaken for the solid
 // hairline grid. The opacity is folded into the colour so the shape needs no
 // `opacity` of its own (a shape-level opacity also fades the crosshair spike
-// drawn over it). Keep this alpha below SPIKE_COLOR's (shared.js): the
-// interactive crosshair must always read above the static rules.
-const MARKER_LINE_COLOR = "rgba(243, 241, 236, 0.32)";
-const MARKER_LABEL_COLOR = "rgba(243, 241, 236, 0.55)";
+// drawn over it). CHROME_ALPHA (shared.js) keeps the ordering against the spike.
+const MARKER_LINE_COLOR = boneAlpha(CHROME_ALPHA.rule);
+const MARKER_LABEL_COLOR = boneAlpha(CHROME_ALPHA.label);
 
 // The lead chart's zero line is the axis the whole figure is read against, so
-// it is drawn heavier and brighter than the hairline grid — but still below the
-// crosshair spike (0.45), which must keep reading above static chrome.
-const ZERO_LINE_COLOR = "rgba(243, 241, 236, 0.40)";
-
-/** Typographic minus sign: a hyphen reads as a dash, not a negative number. */
-const MINUS = "\u2212";
+// it is drawn heavier and brighter than the hairline grid.
+const ZERO_LINE_COLOR = boneAlpha(CHROME_ALPHA.zero);
 
 /** Gridline step of the lead chart's y-axis, in percentage points. */
 const LEAD_TICK_STEP = 10;
@@ -52,17 +56,32 @@ const LEAD_TICK_STEP = 10;
  * Colour for a lead that rounds to 0.0 ("Level"): achromatic, because neither
  * bloc leads and colour may only ever encode data.
  */
-const LEVEL_COLOR = "rgba(243, 241, 236, 0.55)";
+const LEVEL_COLOR = boneAlpha(CHROME_ALPHA.label);
 
 /** Bloc colour for a lead, judged on the value as displayed (one decimal). */
 function leadColor(value) {
-  const shown = Number(value.toFixed(1));
-  if (shown === 0) return LEVEL_COLOR;
-  return shown > 0 ? BLOC_COLORS.left : BLOC_COLORS.right;
+  if (isLevel(value)) return LEVEL_COLOR;
+  return value > 0 ? BLOC_COLORS.left : BLOC_COLORS.right;
 }
 
-/** Used when the container has not been laid out yet (height comes from CSS). */
-const FALLBACK_CONTAINER_HEIGHT_PX = 450;
+/**
+ * Text colour for the lead's end label: leadColor's polarity in the bloc text
+ * tints, because BLOC_COLORS itself is too dark to read as text on the surface.
+ */
+function leadTextColor(value) {
+  if (isLevel(value)) return LEVEL_COLOR;
+  return value > 0 ? BLOC_TEXT_COLORS.left : BLOC_TEXT_COLORS.right;
+}
+
+/**
+ * Plotly x values for a run of poll dates: zone-less ISO strings
+ * ("2026-12-10T00:00:00.000"). Plotly treats a Date object AND a bare number
+ * as local time, shifting every poll (UTC midnight) to the previous evening
+ * west of Greenwich — the hover header would name the wrong day. A date string
+ * carries no zone and is plotted as the wall-clock time it spells, which for
+ * these UTC dates is the calendar day the poll was published.
+ */
+const toPlotlyDates = (dates) => dates.map((date) => date.toISOString().slice(0, 23));
 
 /** Minimum vertical gap between two end-of-line labels, in pixels. */
 const END_LABEL_GAP_PX = 14;
@@ -89,6 +108,20 @@ const underAxisPx = (isMobile) => (isMobile ? 52 : 44);
  * @type {WeakMap<HTMLElement, {entries: object[], base: object[], rebuild: Function}>}
  */
 const endLabelSync = new WeakMap();
+
+/**
+ * Rebuild a chart's gutter labels from the series actually drawn. Hiding a
+ * series from the legend must take its label and leader with it, or the plot
+ * keeps labelling a line that is no longer drawn. relayout only writes
+ * annotations, so it emits plotly_relayout and never re-enters the restyle
+ * handler that calls this.
+ */
+function syncEndLabels(gd) {
+  const state = endLabelSync.get(gd);
+  if (!state) return;
+  const visible = state.entries.filter((_, i) => gd.data?.[i]?.visible !== "legendonly");
+  ensurePlotly().relayout(gd, { annotations: [...state.base, ...state.rebuild(visible)] });
+}
 
 /**
  * Vertical rules at every federal election, plus the year labels.
@@ -132,15 +165,20 @@ function buildElectionMarkers(isMobile) {
  * Layout shared by all three figures. No title and no source annotation — the panel
  * head above the plot carries both.
  */
-function baseLayout(isMobile, margin, legendY) {
-  const theme = chartTheme(isMobile);
+function baseLayout(isMobile, touch, margin, legendY) {
+  const theme = chartTheme(isMobile, touch);
   return {
     ...theme,
     margin,
     xaxis: {
       ...theme.xaxis,
+      // Explicit rather than inferred from the x strings (toPlotlyDates).
+      type: "date",
       dtick: isMobile ? "M48" : "M24",
       tickformat: "%Y",
+      // The ticks only need the year, but there are ~15 readings a year: the
+      // hover header has to name the day.
+      hoverformat: "%-d %b %Y",
       tickangle: isMobile ? -45 : 0,
     },
     // The legend is the primary key on both viewports; end-of-line labels are a
@@ -168,8 +206,10 @@ function baseLayout(isMobile, margin, legendY) {
  * @param {string} spec.containerId
  * @param {object[]} spec.traces            Plotly traces
  * @param {Date[]} spec.dates
- * @param {{text: string, color: string, yValue: number}[]} spec.endLabelEntries
- *   short labels (config `.short`) for the right-hand gutter
+ * @param {{text: string, color: string, yValue: number|null}[]} spec.endLabelEntries
+ *   short labels (config `.short`) for the right-hand gutter, index-aligned with
+ *   `traces` where legend toggling is on; a null `yValue` (a line that stops
+ *   before the last reading) keeps its slot but gets no label
  * @param {number} [spec.maxVal]            largest value in the underlying data;
  *   sets a zero-based axis of [0, maxVal + Y_AXIS_HEADROOM]
  * @param {[number, number]} [spec.yRange]  explicit [min, max] axis range, for a
@@ -188,14 +228,19 @@ function finalizeChart({
   legend = {},
 }) {
   const Plotly = ensurePlotly();
-  const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
+  const isMobile = isMobileViewport();
+  const touch = isTouchLayout();
   const container = document.getElementById(containerId);
+
+  // Only a line that reaches the last reading earns a gutter label: one pinned
+  // to the right-hand edge would read as a current value.
+  const labelled = (entries) => entries.filter((entry) => Number.isFinite(entry.yValue));
 
   // The right gutter is measured from the labels that will go in it, so a long
   // one widens the margin instead of getting clipped by a hardcoded value.
   const margin = isMobile
     ? { l: 44, r: 16, t: 16, b: 140 }
-    : { l: 60, r: measureRightMargin(endLabelEntries), t: 16, b: 92 };
+    : { l: 60, r: measureRightMargin(labelled(endLabelEntries)), t: 16, b: 92 };
 
   const containerHeight = (container && container.clientHeight) || FALLBACK_CONTAINER_HEIGHT_PX;
   // The plotting area is the container minus the two vertical margins: this is
@@ -205,31 +250,36 @@ function finalizeChart({
   const axisSpan = axisTop - axisBottom;
   const pxPerUnit = axisSpan > 0 ? plotHeightPx / axisSpan : 0;
 
-  const layout = baseLayout(isMobile, margin, -(underAxisPx(isMobile) / plotHeightPx));
+  const layout = baseLayout(isMobile, touch, margin, -(underAxisPx(isMobile) / plotHeightPx));
   layout.yaxis = { ...layout.yaxis, ...yaxis, range: [axisBottom, axisTop] };
   layout.legend = { ...layout.legend, ...legend };
-  layout.xaxis.range = [dates[0], dates[dates.length - 1]];
+  layout.xaxis.range = toPlotlyDates([dates[0], dates[dates.length - 1]]);
+  // A resize re-renders with fresh trace objects; a stable uirevision tells
+  // Plotly.react to keep what the reader changed (legend-hidden series, a
+  // zoom) instead of resetting it.
+  layout.uirevision = containerId;
 
   const markers = buildElectionMarkers(isMobile);
   layout.shapes = markers.shapes;
 
   // No right-hand gutter on mobile, so no end labels there — the legend carries it.
-  const endLabelsFor = (entries) =>
-    !isMobile && entries.length
-      ? buildEndLabelAnnotations(
-          layoutEndLabels(entries, {
-            plotHeightPx,
-            yMax: axisTop,
-            yMin: axisBottom,
-            minGapPx: END_LABEL_GAP_PX,
-          }),
-          { pxPerUnit }
-        )
-      : [];
+  const endLabelsFor = (entries) => {
+    const shown = labelled(entries);
+    if (isMobile || !shown.length) return [];
+    return buildEndLabelAnnotations(
+      layoutEndLabels(shown, {
+        plotHeightPx,
+        yMax: axisTop,
+        yMin: axisBottom,
+        minGapPx: END_LABEL_GAP_PX,
+      }),
+      { pxPerUnit }
+    );
+  };
 
   layout.annotations = [...markers.annotations, ...endLabelsFor(endLabelEntries)];
 
-  Plotly.react(containerId, traces, layout, plotlyConfig()).then((gd) => {
+  Plotly.react(containerId, traces, layout, plotlyConfig(touch)).then((gd) => {
     if (!gd) return;
     endLabelSync.set(gd, {
       // Index-aligned with `traces` for the blocs and parties charts: both are
@@ -241,20 +291,14 @@ function finalizeChart({
       rebuild: endLabelsFor,
     });
 
-    // Hiding a series from the legend must take its gutter label and leader
-    // with it, or the plot keeps labelling a line that is no longer drawn.
-    // relayout only writes annotations, so it emits plotly_relayout and can
-    // never re-enter this handler.
+    // uirevision kept a legend-hidden series hidden across this re-render,
+    // but the annotations above were built from every entry; drop its label.
+    // Skipped otherwise, so a first render costs no extra relayout.
+    if (gd.data.some((trace) => trace.visible === "legendonly")) syncEndLabels(gd);
+
     if (gd.dataset.endLabelSync) return;
     gd.dataset.endLabelSync = "true";
-    gd.on("plotly_restyle", () => {
-      const state = endLabelSync.get(gd);
-      if (!state) return;
-      const visible = state.entries.filter(
-        (_, i) => gd.data?.[i]?.visible !== "legendonly"
-      );
-      Plotly.relayout(gd, { annotations: [...state.base, ...state.rebuild(visible)] });
-    });
+    gd.on("plotly_restyle", () => syncEndLabels(gd));
   });
 }
 
@@ -262,11 +306,13 @@ function finalizeChart({
  * Render the major-parties chart.
  *
  * @returns {{dates: Date[], series: {key: string, label: string, short: string,
- *   color: string, values: number[]}[]}} the smoothed series, for the data table
+ *   color: string, values: (number|null)[]}[]}} the smoothed series, for the
+ *   data table; null outside a party's polled span
  */
 export function renderPartiesChart(containerId, data) {
-  const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
+  const isMobile = isMobileViewport();
   const dates = data.map((d) => d.date);
+  const x = toPlotlyDates(dates);
   const traces = [];
   const series = [];
   const endLabelEntries = [];
@@ -274,24 +320,43 @@ export function renderPartiesChart(containerId, data) {
   for (const partyKey of MAJOR_PARTIES) {
     const info = PARTY_CONFIG[partyKey];
     const values = data.map((d) => d[partyKey] || 0);
-    if (values.every((v) => v === 0)) continue;
-
-    const smoothed = computeRollingAverage(dates, values);
+    // The JSON stores a party that was not polled as 0, so a party's leading
+    // and trailing zeros mean "not yet founded" / "no longer reported", not
+    // zero support. The line is drawn only across its active span, and the
+    // EWMA is seeded from the first real reading instead of ramping up from 0.
+    const first = values.findIndex((v) => v > 0);
+    if (first === -1) continue;
+    const last = values.length - 1 - [...values].reverse().findIndex((v) => v > 0);
+    const active = computeRollingAverage(dates.slice(first, last + 1), values.slice(first, last + 1));
+    const smoothed = dates.map((_, i) => (i < first || i > last ? null : active[i - first]));
     const color = info.lineColor || info.color;
 
+    // The unified hover takes each trace's nearest drawn point within
+    // `hoverdistance` pixels, which on a 50-year axis can be a year or more
+    // past where the line stops. Dating the endpoints keeps that row from
+    // reading as a value under someone else's date.
+    const note = dates.map(() => "");
+    if (first > 0) note[first] = ` (first polled ${formatDateShort(dates[first], { utc: true })})`;
+    if (last < dates.length - 1) {
+      note[last] = ` (last polled ${formatDateShort(dates[last], { utc: true })})`;
+    }
+
     traces.push({
-      x: dates,
+      x,
       y: smoothed,
+      customdata: note,
       mode: "lines",
-      line: { color, width: isMobile ? 2.0 : 2.5 },
+      line: { color, width: lineWidth(isMobile) },
       name: info.label,
-      hovertemplate: `${info.label}: %{y:.1f}%<extra></extra>`,
+      hovertemplate: `${info.label}: %{y:.1f}%%{customdata}<extra></extra>`,
     });
     series.push({ key: partyKey, label: info.label, short: info.short, color, values: smoothed });
+    // Always pushed, to stay index-aligned with `traces`; a party that is no
+    // longer polled gets a null value and therefore no gutter label.
     endLabelEntries.push({
       text: info.short,
       color,
-      yValue: smoothed[smoothed.length - 1],
+      yValue: last === data.length - 1 ? smoothed[last] : null,
     });
   }
 
@@ -310,8 +375,9 @@ export function renderPartiesChart(containerId, data) {
  *   color: string, values: number[]}[]}} the smoothed series, for the data table
  */
 export function renderBlocksChart(containerId, data) {
-  const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
+  const isMobile = isMobileViewport();
   const dates = data.map((d) => d.date);
+  const x = toPlotlyDates(dates);
   const traces = [];
   const series = [];
   const endLabelEntries = [];
@@ -324,10 +390,10 @@ export function renderBlocksChart(containerId, data) {
     const label = blockInfo.label.replace(/<br>/g, " ");
 
     traces.push({
-      x: dates,
+      x,
       y: smoothed,
       mode: "lines",
-      line: { color: blockInfo.color, width: isMobile ? 2.0 : 2.5 },
+      line: { color: blockInfo.color, width: lineWidth(isMobile) },
       fill: "tozeroy",
       fillcolor: blockInfo.color + "14",
       name: label,
@@ -342,7 +408,8 @@ export function renderBlocksChart(containerId, data) {
     });
     endLabelEntries.push({
       text: blockInfo.short,
-      color: blockInfo.color,
+      // Text tint, not the line colour: the bloc hues fail contrast as text.
+      color: BLOC_TEXT_COLORS[blockKey === "other" ? "neutral" : blockKey],
       yValue: smoothed[smoothed.length - 1],
     });
   }
@@ -353,17 +420,6 @@ export function renderBlocksChart(containerId, data) {
 
   finalizeChart({ containerId, traces, dates, endLabelEntries, maxVal });
   return { dates, series };
-}
-
-/**
- * Signed percentage-point reading: "+4.2", "−13.2", "0.0". `digits` = 0 gives
- * the whole-number axis ticks ("+20", "0", "−20").
- */
-function formatLead(value, digits = 1) {
-  if (!Number.isFinite(value)) return "—";
-  const text = Math.abs(value).toFixed(digits);
-  if (Number(text) === 0) return text;
-  return (value > 0 ? "+" : MINUS) + text;
 }
 
 /** Compact reading of a lead for the right-hand end label: "Right +13.2". */
@@ -382,6 +438,7 @@ function describeLead(value) {
  * @param {Date[]} dates
  * @param {number[]} values
  * @returns {{x: Date[], pos: (number|null)[], neg: (number|null)[]}}
+ *   `x` stays Date[] for the arithmetic; callers convert with toPlotlyDates
  */
 function splitAtZero(dates, values) {
   const x = [];
@@ -422,14 +479,16 @@ function splitAtZero(dates, values) {
  *   color: string, values: number[], signed: boolean}[]}} for the data table
  */
 export function renderLeadChart(containerId, data) {
-  const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
+  const isMobile = isMobileViewport();
   const dates = data.map((d) => d.date);
   const left = computeRollingAverage(dates, data.map((d) => d.left || 0));
   const right = computeRollingAverage(dates, data.map((d) => d.right || 0));
   const lead = left.map((value, i) => value - right[i]);
 
-  const { x, pos, neg } = splitAtZero(dates, lead);
-  const width = isMobile ? 2.0 : 2.5;
+  const split = splitAtZero(dates, lead);
+  const x = toPlotlyDates(split.x);
+  const { pos, neg } = split;
+  const width = lineWidth(isMobile);
   const sides = [
     // The right bloc's navy is far darker than the left's red, so it needs a
     // heavier wash to read as the same weight of fill on the ink surface.
@@ -469,7 +528,7 @@ export function renderLeadChart(containerId, data) {
     },
   ]);
   traces.push({
-    x: dates,
+    x: toPlotlyDates(dates),
     y: lead,
     customdata: lead.map((value) => {
       const text = Math.abs(value).toFixed(1);
@@ -504,7 +563,7 @@ export function renderLeadChart(containerId, data) {
   const endLabelEntries = [
     {
       text: describeLead(latest),
-      color: leadColor(latest),
+      color: leadTextColor(latest),
       yValue: latest,
     },
   ];
@@ -520,7 +579,7 @@ export function renderLeadChart(containerId, data) {
       ticksuffix: "",
       tickmode: "array",
       tickvals,
-      ticktext: tickvals.map((v) => formatLead(v, 0)),
+      ticktext: tickvals.map((v) => formatSigned(v, { digits: 0 })),
       zeroline: true,
       zerolinecolor: ZERO_LINE_COLOR,
       zerolinewidth: 1.5,
@@ -536,135 +595,11 @@ export function renderLeadChart(containerId, data) {
       {
         key: "lead",
         label: "Left minus right",
-        short: "Left \u2212 Right",
+        short: `Left ${MINUS} Right`,
         color: BLOC_COLORS.left,
         values: lead,
         signed: true,
       },
     ],
   };
-}
-
-// --- "View the numbers" ------------------------------------------------------
-
-/** Index of the last reading on or before `timestamp`; -1 when there is none. */
-function indexAtOrBefore(dates, timestamp) {
-  let found = -1;
-  for (let i = 0; i < dates.length; i++) {
-    if (dates[i].getTime() > timestamp) break;
-    found = i;
-  }
-  return found;
-}
-
-const shortDate = (date) =>
-  date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-
-function cell(tag, scope, text, className) {
-  const el = document.createElement(tag);
-  if (scope) el.scope = scope;
-  if (className) el.className = className;
-  el.textContent = text;
-  return el;
-}
-
-/**
- * Official share for one table column at one election, or null when there is
- * nothing official to show — the date has no ELECTION_RESULTS entry yet, or
- * the party did not stand. Party columns are a direct ELECTION_RESULTS lookup
- * at stored precision. Bloc columns sum their member parties (membership from
- * PARTY_CONFIG.block, matching computeBlocks), each named bloc rounded to the
- * table's one decimal — summing one-decimal components manufactures false
- * precision (1990's left would print 40.95) — and "other" is the remainder to
- * 100 of the ROUNDED named blocs, so unlisted small parties are never dropped
- * and every bloc row sums to exactly 100.
- */
-function electionValue(key, dateStr) {
-  const results = ELECTION_RESULTS[dateStr];
-  if (!results) return null;
-  if (key in BLOCKS || key === "lead") {
-    const round1 = (value) => Math.round(value * 10) / 10;
-    const blocTotal = (block) =>
-      round1(
-        Object.entries(results).reduce(
-          (sum, [party, share]) => (PARTY_CONFIG[party]?.block === block ? sum + share : sum),
-          0
-        )
-      );
-    // The lead is the difference of the ROUNDED bloc totals, so it always
-    // equals what the blocs table's Left and Right columns subtract to.
-    if (key === "lead") return round1(blocTotal("left") - blocTotal("right"));
-    const named = Object.keys(BLOCKS).filter((block) => block !== "other");
-    if (key === "other") return round1(named.reduce((rest, block) => rest - blocTotal(block), 100));
-    return blocTotal(key);
-  }
-  return Number.isFinite(results[key]) ? results[key] : null;
-}
-
-/**
- * Table number formatting. Non-finite (party did not stand, or no official
- * result for the date) → em dash. Exact values keep a genuine second decimal:
- * BSW's 4.98% in 2025 must not round up to a "5.0" that would imply the
- * five-percent threshold was reached. Pass `exact = false` for smoothed poll
- * readings, which stay at the one decimal the rest of the page uses.
- */
-function formatShare(value, exact = true) {
-  if (!Number.isFinite(value)) return "—";
-  if (!exact) return value.toFixed(1);
-  return Math.round(value * 100) % 10 === 0 ? value.toFixed(1) : value.toFixed(2);
-}
-
-/**
- * Fill a <table> with the tabular counterpart of a chart: one row per federal
- * election plus the latest reading, one column per series. Election rows carry
- * the official second-vote result (ELECTION_RESULTS) — not a poll reading —
- * while the latest row repeats the smoothed numbers the lines are drawn from.
- *
- * @param {HTMLTableElement|null} table
- * @param {{dates: Date[], series: object[]}} chart  a render function's return value
- * @param {string} captionText  visually-hidden caption; per-table, because the
- *   parties and blocs tables derive their election rows differently
- */
-export function renderChartTable(table, { dates, series } = {}, captionText) {
-  if (!table || !Array.isArray(dates) || !dates.length || !series || !series.length) return;
-
-  const rows = [];
-  for (const dateStr of ELECTION_DATES) {
-    const index = indexAtOrBefore(dates, Date.parse(`${dateStr}T00:00:00Z`));
-    if (index < 0) continue;
-    rows.push({ label: `${dateStr.slice(0, 4)} election`, index, dateStr });
-  }
-  // The latest smoothed reading always gets its own row — even when the series
-  // ends on (or before) an election day, the official result and the poll
-  // average are different numbers and both belong in the table.
-  const latestIndex = dates.length - 1;
-  rows.push({ label: `Latest · ${shortDate(dates[latestIndex])}`, index: latestIndex });
-
-  const caption = document.createElement("caption");
-  caption.className = "visually-hidden";
-  caption.textContent = captionText || "";
-
-  const headRow = document.createElement("tr");
-  headRow.appendChild(cell("th", "col", "Reading"));
-  for (const s of series) headRow.appendChild(cell("th", "col", s.short));
-  const thead = document.createElement("thead");
-  thead.appendChild(headRow);
-
-  const tbody = document.createElement("tbody");
-  for (const row of rows) {
-    const tr = document.createElement("tr");
-    tr.appendChild(cell("th", "row", row.label));
-    for (const s of series) {
-      // Election rows show the stored official result (two decimals preserved
-      // where significant); the latest row is a smoothed poll estimate.
-      const value = row.dateStr ? electionValue(s.key, row.dateStr) : s.values[row.index];
-      const text = s.signed
-        ? formatLead(value)
-        : formatShare(value, Boolean(row.dateStr));
-      tr.appendChild(cell("td", null, text, "tnum"));
-    }
-    tbody.appendChild(tr);
-  }
-
-  table.replaceChildren(caption, thead, tbody);
 }

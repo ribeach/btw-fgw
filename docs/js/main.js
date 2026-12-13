@@ -5,10 +5,16 @@ import {
   renderBlocksChart,
   renderChartTable,
 } from "./charts.js";
-import { getStatusEls, showLoading, showError, ensurePlotly } from "./shared.js";
+import {
+  getStatusEls,
+  showLoading,
+  showStatus,
+  showError,
+  onWidthChange,
+  ensurePlotly,
+} from "./shared.js";
 import { renderSpectrum } from "./shell.js";
-
-const LONG_DATE = { year: "numeric", month: "long", day: "numeric" };
+import { formatDateLong, toDate } from "./format.js";
 
 /** The resize handler is bound once, even if a retry re-runs init(). */
 let resizeBound = false;
@@ -33,7 +39,9 @@ function updateSpectrum(enrichedData) {
       left: latest.left,
       other: latest.other,
       right: latest.right,
-      caption: `Latest Politbarometer projection, ${latest.date.toLocaleDateString("en-GB", LONG_DATE)}`,
+      // A poll date is a calendar day (UTC midnight), so it is formatted in UTC;
+      // local time would show the previous day west of Greenwich.
+      caption: `Latest Politbarometer projection, ${formatDateLong(latest.date, { utc: true })}`,
     }
   );
 }
@@ -82,38 +90,20 @@ async function init() {
       rendered.parties,
       "Party shares in percent. Election rows are the official second-vote results " +
         "(Bundeswahlleiterin); the latest row is the smoothed polling average (30-day " +
-        "exponentially weighted). An em dash marks a party that did not stand or a result " +
-        "that is not available."
+        "exponentially weighted). An em dash marks a party that did not stand, a result " +
+        "that is not available, or a party no longer polled."
     );
 
     if (!resizeBound) {
       resizeBound = true;
-      let resizeTimer;
-      let lastWidth = window.innerWidth;
-      window.addEventListener("resize", () => {
-        if (window.innerWidth === lastWidth) return;
-        lastWidth = window.innerWidth;
-
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          renderAll();
-        }, 250);
-      });
+      onWidthChange(renderAll, 250);
     }
 
-    const updatedDate = new Date(updated);
-    statusEl.innerHTML = `<span>Data updated: ${updatedDate.toLocaleDateString(
-      "en-GB",
-      LONG_DATE
-    )}</span>`;
-    statusEl.classList.add("success");
+    // `updated` is a full timestamp, so it reads in the visitor's local time.
+    showStatus(statusEl, toDate(updated) ? `Data updated: ${formatDateLong(updated)}` : "Data loaded");
   } catch (err) {
     console.error(err);
-    showError(statusEl, errorEl, `Failed to load polling data: ${err.message}`, () => {
-      errorEl.replaceChildren();
-      errorEl.style.display = "none";
-      init();
-    });
+    showError(statusEl, errorEl, `Failed to load polling data: ${err.message}`, init);
   }
 }
 

@@ -31,11 +31,30 @@ export const BLOC_COLORS = {
   neutral: "#3A4356",
 };
 
-// Block definitions for the political blocks chart
+/** PARTY_CONFIG keys in a bloc, in PARTY_CONFIG order — the one membership rule. */
+export function blocMembers(block) {
+  return Object.keys(PARTY_CONFIG).filter((key) => PARTY_CONFIG[key].block === block);
+}
+
+// Block definitions for the political blocks chart.
+//
+// `members` is the human-readable member list, written once here and reused
+// in the chart labels and the state-map tooltip. It must describe the same
+// split as PARTY_CONFIG.block above AND LEFT/RIGHT_PARTY_IDS in
+// scripts/fetch_state_data.py (the state numbers come from that pipeline, not
+// from this file). Static HTML copy cannot import it — the index.html
+// panel-notes and the state-polling.html Method footer still need a hand edit
+// whenever the blocs change.
+const BLOC_MEMBERS = {
+  right: "CDU/CSU + AfD + FDP",
+  left: "SPD + Grüne + Linke",
+  other: "BSW + Others",
+};
+
 export const BLOCKS = {
-  right: { label: "Right-leaning<br>(CDU/CSU + AfD + FDP)", short: "Right", color: BLOC_COLORS.right },
-  left:  { label: "Left-leaning<br>(SPD + Grüne + Linke)", short: "Left",  color: BLOC_COLORS.left },
-  other: { label: "Other<br>(BSW + Others)",               short: "Other", color: BLOC_COLORS.neutral },
+  right: { label: `Right-leaning<br>(${BLOC_MEMBERS.right})`, members: BLOC_MEMBERS.right, short: "Right", color: BLOC_COLORS.right },
+  left:  { label: `Left-leaning<br>(${BLOC_MEMBERS.left})`,   members: BLOC_MEMBERS.left,  short: "Left",  color: BLOC_COLORS.left },
+  other: { label: `Other<br>(${BLOC_MEMBERS.other})`,         members: BLOC_MEMBERS.other, short: "Other", color: BLOC_COLORS.neutral },
 };
 
 // German federal election dates

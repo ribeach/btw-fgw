@@ -1,4 +1,4 @@
-import { PARTY_CONFIG, SMOOTHING_HALFLIFE_DAYS } from "./config.js";
+import { BLOCKS, ELECTION_RESULTS, SMOOTHING_HALFLIFE_DAYS, blocMembers } from "./config.js";
 import { fetchJson } from "./shared.js";
 
 const MS_PER_DAY = 86400000;
@@ -7,16 +7,21 @@ const LN2 = Math.LN2;
 /**
  * Load polling data from the committed JSON file.
  * Returns { data: [{date: Date, cdu: number, ...}, ...], updated: string }
+ *
+ * `date` is a date-only string in the JSON, so each Date is UTC midnight of
+ * that calendar day: format it with `{ utc: true }` (format.js).
  */
 export async function loadPollingData() {
   const json = await fetchJson("data/polling.json");
+  // Checked before mapping, so a missing or null `data` key reaches the reader
+  // as this message rather than a raw TypeError from `.map`.
+  if (!Array.isArray(json?.data) || json.data.length === 0) {
+    throw new Error("Polling dataset is empty");
+  }
   const data = json.data.map((row) => ({
     ...row,
     date: new Date(row.date),
   }));
-  if (!Array.isArray(data) || data.length === 0) {
-    throw new Error("Polling dataset is empty");
-  }
   return { data, updated: json.updated };
 }
 
@@ -41,17 +46,50 @@ export function computeRollingAverage(dates, values, halflifeDays = SMOOTHING_HA
  * Returns the data array with added block properties.
  */
 export function computeBlocks(data) {
-  const blockMembers = {};
-  for (const [party, info] of Object.entries(PARTY_CONFIG)) {
-    if (!blockMembers[info.block]) blockMembers[info.block] = [];
-    blockMembers[info.block].push(party);
-  }
+  const members = Object.keys(BLOCKS).map((block) => [block, blocMembers(block)]);
 
   return data.map((row) => {
     const extended = { ...row };
-    for (const [block, members] of Object.entries(blockMembers)) {
-      extended[block] = members.reduce((sum, party) => sum + (row[party] || 0), 0);
+    for (const [block, parties] of members) {
+      extended[block] = parties.reduce((sum, party) => sum + (row[party] || 0), 0);
     }
     return extended;
   });
+}
+
+/**
+ * Official share for one table column at one election, or null when there is
+ * nothing official to show — the date has no ELECTION_RESULTS entry yet, or
+ * the party did not stand. Party columns are a direct ELECTION_RESULTS lookup
+ * at stored precision. Bloc columns sum their member parties (membership from
+ * PARTY_CONFIG.block, matching computeBlocks), each named bloc rounded to the
+ * table's one decimal — summing one-decimal components manufactures false
+ * precision (1990's left would print 40.95) — and "other" is the remainder to
+ * 100 of the ROUNDED named blocs, so unlisted small parties are never dropped
+ * and every bloc row sums to exactly 100.
+ *
+ * @param {string} key  a PARTY_CONFIG key, a BLOCKS key, or "lead"
+ * @param {string} dateStr  an ELECTION_DATES entry
+ * @returns {number|null}
+ */
+export function officialValue(key, dateStr) {
+  const results = ELECTION_RESULTS[dateStr];
+  if (!results) return null;
+  if (key in BLOCKS || key === "lead") {
+    const round1 = (value) => Math.round(value * 10) / 10;
+    const blocTotal = (block) =>
+      round1(
+        blocMembers(block).reduce(
+          (sum, party) => (Number.isFinite(results[party]) ? sum + results[party] : sum),
+          0
+        )
+      );
+    // The lead is the difference of the ROUNDED bloc totals, so it always
+    // equals what the blocs table's Left and Right columns subtract to.
+    if (key === "lead") return round1(blocTotal("left") - blocTotal("right"));
+    const named = Object.keys(BLOCKS).filter((block) => block !== "other");
+    if (key === "other") return round1(named.reduce((rest, block) => rest - blocTotal(block), 100));
+    return blocTotal(key);
+  }
+  return Number.isFinite(results[key]) ? results[key] : null;
 }
