@@ -7,19 +7,24 @@
 // the legend/end-labels and the "select at least one party" empty state.
 
 import { DEMO_PARTIES, GENDERS, AGE_BRACKETS } from "./demographics-config.js";
-import { computeSelectionValue, getElectionYears } from "./demographics-data.js";
-import { Y_AXIS_HEADROOM, MOBILE_BREAKPOINT_PX } from "./config.js";
+import { computeSelectionValue, getAxisYears, getElectionYears } from "./demographics-data.js";
+import { Y_AXIS_HEADROOM, ELECTION_DATES } from "./config.js";
 import {
+  CHROME_ALPHA,
+  FALLBACK_CONTAINER_HEIGHT_PX,
+  boneAlpha,
   chartTheme,
   plotlyConfig,
+  isMobileViewport,
+  isTouchLayout,
+  lineWidth,
   layoutEndLabels,
   buildEndLabelAnnotations,
   inlineEndLabel,
   measureRightMargin,
+  ensurePlotly,
 } from "./shared.js";
-
-/** Used when the container has not been laid out yet (height comes from CSS). */
-const FALLBACK_CONTAINER_HEIGHT_PX = 450;
+import { tableCell, hiddenCaption } from "./chart-table.js";
 
 /**
  * Generate a human-readable label for a selection.
@@ -47,8 +52,8 @@ function selectionLabel(sel, short = false) {
  * Plotly base layout for the demographics chart. No title and no source
  * annotation — the panel head above the plot carries both.
  */
-function baseLayout(isMobile) {
-  const theme = chartTheme(isMobile);
+function baseLayout(isMobile, touch) {
+  const theme = chartTheme(isMobile, touch);
   return {
     ...theme,
     margin: isMobile
@@ -83,8 +88,11 @@ function legendLayout(isMobile) {
  * Render the demographics chart with the given selections.
  */
 export function renderDemographicsChart(containerId, data, selections) {
-  const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
-  const years = getElectionYears(data);
+  const Plotly = ensurePlotly();
+  const isMobile = isMobileViewport();
+  const touch = isTouchLayout();
+  // Includes 1994 and 1998 (no data) so the lines break there; see getAxisYears.
+  const years = getAxisYears(data, ELECTION_DATES);
   const traces = [];
   // Short label + colour + most recent non-null value AND the year it falls on,
   // for the desktop end-of-line labels. The year matters: age brackets come and
@@ -105,7 +113,7 @@ export function renderDemographicsChart(containerId, data, selections) {
       x: years,
       y: yValues,
       mode: "lines+markers",
-      line: { color: sel.color, width: isMobile ? 2.0 : 2.5 },
+      line: { color: sel.color, width: lineWidth(isMobile) },
       marker: { color: sel.color, size: isMobile ? 4 : 6 },
       name: isMobile ? shortLabel : label,
       connectgaps: false,
@@ -126,7 +134,7 @@ export function renderDemographicsChart(containerId, data, selections) {
   }
 
   if (traces.length === 0) {
-    const layout = baseLayout(isMobile);
+    const layout = baseLayout(isMobile, touch);
     layout.xaxis.range = [years[0] - 1, years[years.length - 1] + 1];
     layout.yaxis.range = [0, 50];
     layout.annotations = [
@@ -134,14 +142,14 @@ export function renderDemographicsChart(containerId, data, selections) {
         text: "Select at least one party",
         xref: "paper", yref: "paper", x: 0.5, y: 0.5,
         xanchor: "center", yanchor: "middle", showarrow: false,
-        font: { size: isMobile ? 13 : 16, color: "rgba(255,255,255,0.55)" },
+        font: { size: isMobile ? 13 : 16, color: boneAlpha(CHROME_ALPHA.label) },
       },
     ];
-    Plotly.react(containerId, [], layout, plotlyConfig(isMobile));
+    Plotly.react(containerId, [], layout, plotlyConfig(touch));
     return;
   }
 
-  const layout = baseLayout(isMobile);
+  const layout = baseLayout(isMobile, touch);
 
   // Set y-axis range based on data
   const allY = traces.flatMap((t) => t.y.filter((v) => v !== null));
@@ -184,7 +192,7 @@ export function renderDemographicsChart(containerId, data, selections) {
     layout.legend = legendLayout(isMobile);
   }
 
-  Plotly.react(containerId, traces, layout, plotlyConfig(isMobile));
+  Plotly.react(containerId, traces, layout, plotlyConfig(touch));
 }
 
 // --- "View the numbers" ------------------------------------------------------
@@ -208,23 +216,29 @@ export function renderDemographicsTable(containerId, data, selections) {
     return;
   }
 
-  const years = getElectionYears(data);
+  // Same axis as the chart, so the elections without a representative
+  // statistic get a row of dashes rather than silently disappearing.
+  const years = getAxisYears(data, ELECTION_DATES);
+  const reported = new Set(getElectionYears(data));
+  const unreported = years.filter((year) => !reported.has(year)).map(String);
   const table = document.createElement("table");
 
-  const caption = document.createElement("caption");
-  caption.className = "visually-hidden";
-  caption.textContent =
+  let captionText =
     "Second-vote share in percent for each configured line, at every federal election since 1953.";
+  if (unreported.length) {
+    // Hand-rolled: Intl.ListFormat needs iOS 14.5, and a throw here
+    // would take the whole table (and, on first render, init()) down with it.
+    const list =
+      unreported.length > 1
+        ? `${unreported.slice(0, -1).join(", ")} and ${unreported[unreported.length - 1]}`
+        : unreported[0];
+    captionText += ` No representative statistic was compiled for ${list}.`;
+  }
 
   const headRow = document.createElement("tr");
-  const yearHeadTh = document.createElement("th");
-  yearHeadTh.scope = "col";
-  yearHeadTh.textContent = "Year";
-  headRow.appendChild(yearHeadTh);
+  headRow.appendChild(tableCell("th", "col", "Year"));
   for (const sel of active) {
-    const th = document.createElement("th");
-    th.scope = "col";
-    th.textContent = selectionLabel(sel, true);
+    const th = tableCell("th", "col", selectionLabel(sel, true));
     th.style.color = sel.color;
     headRow.appendChild(th);
   }
@@ -234,22 +248,15 @@ export function renderDemographicsTable(containerId, data, selections) {
   const tbody = document.createElement("tbody");
   for (const year of years) {
     const row = document.createElement("tr");
-    const yearTh = document.createElement("th");
-    yearTh.scope = "row";
-    yearTh.className = "tnum";
-    yearTh.textContent = String(year);
-    row.appendChild(yearTh);
+    row.appendChild(tableCell("th", "row", String(year), "tnum"));
 
     for (const sel of active) {
       const value = computeSelectionValue(data, sel.gender, sel.ageBracket, sel.parties, year);
-      const td = document.createElement("td");
-      td.className = "tnum";
-      td.textContent = value === null ? "–" : `${value.toFixed(1)}%`;
-      row.appendChild(td);
+      row.appendChild(tableCell("td", null, value === null ? "–" : `${value.toFixed(1)}%`, "tnum"));
     }
     tbody.appendChild(row);
   }
 
-  table.replaceChildren(caption, thead, tbody);
+  table.replaceChildren(hiddenCaption(captionText), thead, tbody);
   container.replaceChildren(table);
 }

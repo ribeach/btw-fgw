@@ -20,8 +20,11 @@ const fmt = (n) => n.toFixed(1);
  *
  * The three values are normalised to 100, so callers can pass raw percentage
  * points that do not quite sum to 100 (rounding, "sonstige" spill) without the
- * bar under- or over-filling. Both nodes stay hidden until there is something
- * to show, so a page that never calls this shows no empty chrome.
+ * bar under- or over-filling. Both nodes ship with `hidden` and are revealed
+ * here. While hidden, style.css keeps them in flow with visibility:hidden, so
+ * their space is reserved from first paint and the reveal does not push the
+ * page down; a failed load (.load-failed on <body>, set by showError) collapses
+ * them instead.
  *
  * @param {HTMLElement|null} elBar      the `.spectrum` container
  * @param {HTMLElement|null} elReadout  the `.spectrum-readout` paragraph

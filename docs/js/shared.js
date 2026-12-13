@@ -2,6 +2,8 @@
 // JSON fetching, the end-of-line label engine, and the status/error UX used
 // across all three pages.
 
+import { MOBILE_BREAKPOINT_PX } from "./config.js";
+
 // --- Design tokens ---------------------------------------------------------
 // Read once at module scope so the charts inherit the same palette as the
 // chrome. Modules are deferred, so the stylesheet in <head> has already parsed
@@ -14,25 +16,94 @@ function token(name, fallback) {
   return value || fallback;
 }
 
+/** Hex colour → rgba() string at the given alpha. Passes non-hex through. */
+export function withAlpha(color, alpha) {
+  const hex = /^#([0-9a-f]{6})$/i.exec(String(color));
+  if (!hex) return color;
+  const int = parseInt(hex[1], 16);
+  return `rgba(${(int >> 16) & 255}, ${(int >> 8) & 255}, ${int & 255}, ${alpha})`;
+}
+
 /** Chart typeface, shared by every Plotly layout. */
 export const CHART_FONT = token("--font-ui", "'Inter', system-ui, sans-serif");
 
+// The hex fallbacks matter beyond a missing stylesheet: withAlpha only parses
+// 6-digit hex, so these tokens must stay hex for the alpha variants to work.
 const BONE = token("--bone", "#F3F1EC");
 const BONE_DIM = token("--bone-dim", "#A2A9B8");
 const SURFACE = token("--surface", "#121826");
 const RULE = token("--rule", "#232B3B");
 
-// The crosshair that tracks the cursor across a chart. Interactive chrome
-// outranks static chrome: keep this alpha above the election-rule markers
-// (0.32 in charts.js) so the spike always reads over them on hover.
-const SPIKE_COLOR = "rgba(243, 241, 236, 0.45)";
+/**
+ * Opacities for achromatic chart chrome drawn in bone ink. The order is the
+ * point: rule < zero < spike. Static chrome (election rules, the lead chart's
+ * zero line) must stay below the interactive crosshair so the spike always
+ * reads over it on hover. `label` is for chrome text, `hatch` for the state
+ * maps' fallback hatching.
+ */
+export const CHROME_ALPHA = { rule: 0.32, zero: 0.40, spike: 0.45, hatch: 0.5, label: 0.55 };
+
+/** Bone ink at the given alpha — the only way chart chrome gets translucency. */
+export const boneAlpha = (alpha) => withAlpha(BONE, alpha);
+
+/** The crosshair that tracks the cursor across a chart. */
+export const SPIKE_COLOR = boneAlpha(CHROME_ALPHA.spike);
+
+/**
+ * Text-only tints of the bloc hues, for labels drawn on the dark surface where
+ * BLOC_COLORS itself falls below 4.5:1. Same tokens as the state page's
+ * .pos/.neg readouts, so polarity and hue never diverge; lines, fills and map
+ * colours keep BLOC_COLORS (config.js). Keep the tokens 6-digit hex (withAlpha).
+ */
+export const BLOC_TEXT_COLORS = {
+  left: token("--tint-left", "#F08A8A"),
+  right: token("--tint-right", "#7FA8D0"),
+  neutral: BONE_DIM,
+};
+
+// --- Viewport --------------------------------------------------------------
+
+/**
+ * Used when a chart container has not been laid out yet. Mirrors the chart
+ * heights set in style.css.
+ */
+export const FALLBACK_CONTAINER_HEIGHT_PX = 450;
+
+/** Narrow layout, evaluated at call time so a resize re-render picks it up. */
+export function isMobileViewport() {
+  return window.innerWidth <= MOBILE_BREAKPOINT_PX;
+}
+
+/**
+ * Touch-first layout: a narrow viewport or a coarse pointer (tablets are wider
+ * than the breakpoint but still scroll with a finger). Charts drop drag-zoom
+ * and the mode bar here, see chartTheme and plotlyConfig.
+ */
+export function isTouchLayout() {
+  return isMobileViewport() || window.matchMedia("(pointer: coarse)").matches;
+}
+
+/** Series stroke width, thinner on narrow screens. */
+export function lineWidth(isMobile) {
+  return isMobile ? 2.0 : 2.5;
+}
+
+// --- Plotly ----------------------------------------------------------------
 
 /**
  * Common Plotly layout theme shared by the federal and demographics charts.
  * Page-specific layouts spread this and override only their own bits
  * (title, margins, xaxis dtick/tickformat/title, legend, source annotation).
+ *
+ * @param {boolean} isMobile  narrow layout: smaller type
+ * @param {boolean} [touch=false]  touch layout (see isTouchLayout): disables
+ *   drag-zoom and pins both axes. Plotly's drag handler calls preventDefault
+ *   on every touchmove whenever a dragmode is set, so a vertical swipe that
+ *   starts inside a chart would zoom instead of scrolling the page. Tap-to-hover
+ *   still works without a dragmode.
  */
-export function chartTheme(isMobile) {
+export function chartTheme(isMobile, touch = false) {
+  const fixed = touch ? { fixedrange: true } : {};
   return {
     font: { family: CHART_FONT, color: BONE, size: isMobile ? 10 : 12 },
     plot_bgcolor: "rgba(0,0,0,0)",
@@ -47,6 +118,7 @@ export function chartTheme(isMobile) {
     // Keep the unified hover reading the whole column, not the nearest point.
     hoverdistance: 40,
     spikedistance: -1,
+    ...(touch ? { dragmode: false } : {}),
     xaxis: {
       gridcolor: RULE,
       showline: false,
@@ -58,6 +130,7 @@ export function chartTheme(isMobile) {
       spikethickness: 1,
       spikedash: "solid",
       spikecolor: SPIKE_COLOR,
+      ...fixed,
     },
     yaxis: {
       ticksuffix: "%",
@@ -66,18 +139,23 @@ export function chartTheme(isMobile) {
       zeroline: false,
       rangemode: "tozero",
       tickfont: { color: BONE_DIM },
+      ...fixed,
     },
   };
 }
 
 /**
  * Common Plotly config object shared by every chart mount.
- * The mode bar stays out of the way until the pointer enters the plot.
+ * The mode bar stays out of the way until the pointer enters the plot. On a
+ * touch layout there is no hover to reveal it, so it would sit over the data
+ * permanently; with drag-zoom off (chartTheme) it has nothing to offer there.
+ *
+ * @param {boolean} [touch=false]  touch layout (see isTouchLayout)
  */
-export function plotlyConfig() {
+export function plotlyConfig(touch = false) {
   return {
     responsive: true,
-    displayModeBar: "hover",
+    displayModeBar: touch ? false : "hover",
     displaylogo: false,
     modeBarButtonsToRemove: [
       "lasso2d",
@@ -146,14 +224,6 @@ export function layoutEndLabels(entries, { plotHeightPx, yMax, yMin = 0, minGapP
   }
 
   return laid;
-}
-
-/** Hex colour → rgba() string at the given alpha. Passes non-hex through. */
-function withAlpha(color, alpha) {
-  const hex = /^#([0-9a-f]{6})$/i.exec(String(color));
-  if (!hex) return color;
-  const int = parseInt(hex[1], 16);
-  return `rgba(${(int >> 16) & 255}, ${(int >> 8) & 255}, ${int & 255}, ${alpha})`;
 }
 
 /**
@@ -245,14 +315,24 @@ export function measureRightMargin(entries) {
 
 // --- Loading / error UX ----------------------------------------------------
 
-/**
- * Fetch and parse a JSON file. Single home for the fetch + ok-check + parse
- * pattern used by every data loader.
- */
-export async function fetchJson(url) {
+/** Fetch a URL and assert a 2xx, so every loader fails with the same message. */
+async function fetchOk(url) {
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`Failed to load ${url}: ${resp.status}`);
-  return resp.json();
+  return resp;
+}
+
+/**
+ * Fetch and parse a JSON file. Single home for the fetch + ok-check + parse
+ * pattern used by every data loader; shape checks stay with each loader.
+ */
+export async function fetchJson(url) {
+  return (await fetchOk(url)).json();
+}
+
+/** Fetch a text asset (the state map SVG) with the same ok-check. */
+export async function fetchText(url) {
+  return (await fetchOk(url)).text();
 }
 
 /**
@@ -274,14 +354,42 @@ export function showLoading(statusEl, label = "Loading…") {
 }
 
 /**
- * Clear the status stamp and reveal the error banner.
+ * Settle the status stamp on its success text. textContent, because the text
+ * may carry a data-derived date.
+ */
+export function showStatus(statusEl, text) {
+  if (!statusEl) return;
+  const span = document.createElement("span");
+  span.textContent = text;
+  statusEl.replaceChildren(span);
+  statusEl.classList.add("success");
+}
+
+/**
+ * Empty and hide the error banner. Inline display rather than `hidden`:
+ * style.css hides #error by default, so only an inline style can reveal it.
+ */
+export function hideError(errorEl) {
+  document.body.classList.remove("load-failed");
+  if (!errorEl) return;
+  errorEl.replaceChildren();
+  errorEl.style.display = "none";
+}
+
+/**
+ * Clear the status stamp and reveal the error banner. Also sets .load-failed on
+ * <body>, which releases the layout reservations (masthead spectrum band, state
+ * segment bar and maps) that were holding space for data that is not coming;
+ * hideError, which the retry runs first, clears it again.
  *
  * @param {HTMLElement|null} statusEl
  * @param {HTMLElement} errorEl
  * @param {string} message   what went wrong, in the interface's voice
- * @param {Function} [onRetry]  when given, renders a "Try again" button
+ * @param {Function} [onRetry]  when given, renders a "Try again" button that
+ *   hides the banner and then calls it, so pages pass their `init` directly
  */
 export function showError(statusEl, errorEl, message, onRetry) {
+  document.body.classList.add("load-failed");
   if (statusEl) {
     // The `:empty` rule hides the stamp, so clearing it removes the chrome too.
     statusEl.textContent = "";
@@ -298,11 +406,42 @@ export function showError(statusEl, errorEl, message, onRetry) {
     retry.type = "button";
     retry.className = "btn-retry";
     retry.textContent = "Try again";
-    retry.addEventListener("click", onRetry);
+    retry.addEventListener("click", () => {
+      // The button is about to be removed; park focus on <main> (tabindex=-1
+      // on every page) so keyboard and screen-reader users are not dropped
+      // back to <body>.
+      document.getElementById("main")?.focus();
+      hideError(errorEl);
+      onRetry();
+    });
     errorEl.appendChild(retry);
   }
 
   errorEl.style.display = "block";
+}
+
+/**
+ * Call `callback` when the viewport WIDTH changes. Mobile browsers fire resize
+ * when the URL bar shows or hides on scroll; that only changes the height and
+ * must not re-render every chart mid-scroll.
+ *
+ * @param {Function} callback
+ * @param {number} [delayMs=0]  trailing debounce; 0 calls straight through
+ *   (for callers that already debounce their own render)
+ */
+export function onWidthChange(callback, delayMs = 0) {
+  let lastWidth = window.innerWidth;
+  let timer;
+  window.addEventListener("resize", () => {
+    if (window.innerWidth === lastWidth) return;
+    lastWidth = window.innerWidth;
+    if (delayMs <= 0) {
+      callback();
+      return;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(callback, delayMs);
+  });
 }
 
 /**
