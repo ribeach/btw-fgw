@@ -40,17 +40,19 @@ STATE_PARLIAMENT_IDS = {
 
 # dawum party IDs
 LEFT_PARTY_IDS = {"2", "4", "5"}      # SPD, Grüne, Linke
-RIGHT_PARTY_IDS = {"1", "7", "101", "102"}  # CDU/CSU, AfD, CDU, CSU
+RIGHT_PARTY_IDS = {"1", "3", "7", "101", "102"}  # CDU/CSU, FDP, AfD, CDU, CSU
+FDP_PARTY_ID = "3"
+SONSTIGE_PARTY_ID = "0"
 
 # dawum party IDs we knowingly leave OUT of the left/right split (everything that
 # is neither LEFT nor RIGHT). Sourced from the https://api.dawum.de Parties
-# catalog: 0 Sonstige, 3 FDP, 6 Piraten, 8 Freie Wähler, 9 NPD, 10 SSW,
+# catalog: 0 Sonstige, 6 Piraten, 8 Freie Wähler, 9 NPD, 10 SSW,
 # 11 Bayernpartei, 12 ÖDP, 13 Die PARTEI, 14 BVB/FW, 15 Tierschutzpartei,
 # 16 BD, 17 Familie, 18 Volt, 21 bunt.saar, 22 BfTh, 23 BSW, 24 Plus Brandenburg,
 # 25 WerteUnion. A Results party ID outside LEFT/RIGHT/NEUTRAL is a newly-
 # introduced party we have not triaged -> warn instead of silently dropping it.
 KNOWN_NEUTRAL_PARTY_IDS = {
-    "0", "3", "6", "8", "9", "10", "11", "12", "13", "14",
+    "0", "6", "8", "9", "10", "11", "12", "13", "14",
     "15", "16", "17", "18", "21", "22", "23", "24", "25",
 }
 
@@ -96,17 +98,30 @@ def check_last_update(client: httpx.Client) -> str | None:
     return remote_ts
 
 
-def compute_weighted_diff(surveys: list[dict]) -> tuple[float, float, float, str]:
+def compute_weighted_diff(
+    surveys: list[dict], fdp_prior: float = 0.0
+) -> tuple[float, float, float, str]:
     """
     Weighted average of left/right across multiple institute surveys.
     Weight = sqrt(surveyed_persons) * 0.5^(age_days/30)
     Returns (left, right, diff, most_recent_date).
+
+    FDP (part of the right bloc) is often not reported separately in state
+    polls: the pollster folds it into Sonstige. Counting that as 0% would
+    understate the right bloc against an election baseline that always
+    includes FDP. A survey without an FDP figure therefore gets an imputed
+    one: the weighted mean FDP share of this state's surveys that do report
+    it, or `fdp_prior` (FDP's share at the last state election) when none do —
+    capped at the survey's own Sonstige figure, since that is where the FDP
+    share sits, so the imputation never moves more than the pollster's
+    "others" into the right bloc.
     """
     today = datetime.date.today()
     total_weight = 0.0
     weighted_left = 0.0
     weighted_right = 0.0
     latest_date = ""
+    weighted_rows: list[tuple[float, dict]] = []
 
     for s in surveys:
         date_str = s.get("Date", "")
@@ -141,6 +156,7 @@ def compute_weighted_diff(surveys: list[dict]) -> tuple[float, float, float, str
         weight = math.sqrt(max(n, 1)) * (0.5 ** (age_days / 30))
 
         results = s.get("Results", {})
+        weighted_rows.append((weight, results))
         for pid in results:
             if (
                 pid not in LEFT_PARTY_IDS
@@ -155,8 +171,23 @@ def compute_weighted_diff(surveys: list[dict]) -> tuple[float, float, float, str
                 )
                 _warned_party_ids.add(pid)
 
+    reported_fdp = [
+        (weight, float(results[FDP_PARTY_ID]))
+        for weight, results in weighted_rows
+        if FDP_PARTY_ID in results
+    ]
+    reported_weight = sum(weight for weight, _ in reported_fdp)
+    fdp_estimate = (
+        sum(weight * share for weight, share in reported_fdp) / reported_weight
+        if reported_weight > 0
+        else fdp_prior
+    )
+
+    for weight, results in weighted_rows:
         left = sum(float(results.get(pid, 0)) for pid in LEFT_PARTY_IDS)
         right = sum(float(results.get(pid, 0)) for pid in RIGHT_PARTY_IDS)
+        if FDP_PARTY_ID not in results:
+            right += min(fdp_estimate, float(results.get(SONSTIGE_PARTY_ID, 0)))
 
         weighted_left += weight * left
         weighted_right += weight * right
@@ -209,7 +240,10 @@ def fetch_and_convert() -> None:
         surveys = [s for s in surveys if s.get("Date", "") > election_date]
 
         if surveys:
-            left, right, diff, poll_date = compute_weighted_diff(surveys)
+            fdp_prior = float(
+                (election.get("components", {}).get("right", {}) or {}).get("FDP", 0.0)
+            )
+            left, right, diff, poll_date = compute_weighted_diff(surveys, fdp_prior)
             is_fallback = False
         else:
             # Fallback: use election result

@@ -37,7 +37,7 @@ export function stateName(id, fallback = "") {
 
 // Diverging map scale. The endpoints are the site-wide bloc colours, so red
 // means the left bloc (SPD + Grüne + Linke) and blue the right bloc
-// (CDU/CSU + AfD) on every page — the maps used to run the other way round,
+// (CDU/CSU + AfD + FDP) on every page — the maps used to run the other way round,
 // which read as an inverted result to anyone arriving from the federal charts.
 export const COLOR_LEFT = BLOC_COLORS.left;
 export const COLOR_RIGHT = BLOC_COLORS.right;

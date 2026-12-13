@@ -375,7 +375,7 @@ function buildTooltip(state, valueKey) {
       <div class="tooltip-row"><span>Left–Right:</span><span class="${diffClass(value)}">${valueStr}</span></div>
       <div class="tooltip-row"><span>${direction}</span></div>
       <div class="tooltip-row"><span>Left (SPD+Grüne+Linke):</span><span>${formatPercent(state.left)}</span></div>
-      <div class="tooltip-row"><span>Right (CDU/CSU+AfD):</span><span>${formatPercent(state.right)}</span></div>
+      <div class="tooltip-row"><span>Right (CDU/CSU+AfD+FDP):</span><span>${formatPercent(state.right)}</span></div>
       <div class="tooltip-row"><span>Polled:</span><span>${formatDate(state.poll_date)}</span></div>
     `;
   }
