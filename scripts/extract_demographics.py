@@ -18,15 +18,17 @@ silently misalign parties.
 License: Datenlizenz Deutschland – Namensnennung – Version 2.0 (dl-de/by-2-0).
 """
 
+from __future__ import annotations
+
 import csv
 import io
-import json
 import re
 import sys
-from pathlib import Path
 from urllib.parse import urljoin
 
 import httpx
+
+from _pipeline_io import DATA_DIR, guard_write, read_json, write_json
 
 LANDING_URL = (
     "https://www.bundeswahlleiterin.de/bundestagswahlen/2025/ergebnisse/"
@@ -34,7 +36,7 @@ LANDING_URL = (
 )
 CSV_BASENAME = "btw_rws_zwst-1953.csv"
 
-OUTPUT_PATH = Path(__file__).resolve().parent.parent / "docs" / "data" / "demographics.json"
+OUTPUT_PATH = DATA_DIR / "demographics.json"
 
 # JSON key order for every value object (unchanged from the committed file).
 PARTIES = ["spd", "cdu", "gruene", "fdp", "afd", "csu", "linke", "sonstige"]
@@ -190,26 +192,12 @@ def _prior_row_count() -> int | None:
     """Total (gender, year, bracket) rows in the committed file, or None."""
     if not OUTPUT_PATH.exists():
         return None
-    committed = json.loads(OUTPUT_PATH.read_text(encoding="utf-8"))
+    committed = read_json(OUTPUT_PATH)
     return sum(
         len(brackets)
         for gender in committed.get("genders", {}).values()
         for brackets in gender.get("elections", {}).values()
     )
-
-
-def _guard_write(count: int, prior_count: int | None, output_path: Path, label: str) -> None:
-    """Refuse to overwrite good data with an empty / suspiciously shrunken result."""
-    if count == 0:
-        print(f"ERROR: refusing to write {output_path}: {label} count is 0", file=sys.stderr)
-        sys.exit(1)
-    if prior_count is not None and count < prior_count * 0.9:
-        print(
-            f"ERROR: refusing to write {output_path}: {label} shrank "
-            f"(was {prior_count}, now {count}); aborting",
-            file=sys.stderr,
-        )
-        sys.exit(1)
 
 
 def extract_demographics() -> None:
@@ -229,7 +217,7 @@ def extract_demographics() -> None:
         )
 
     total_rows = sum(len(brackets) for gender in result.values() for brackets in gender.values())
-    _guard_write(total_rows, _prior_row_count(), OUTPUT_PATH, "demographics rows")
+    guard_write(total_rows, _prior_row_count(), OUTPUT_PATH, "demographics rows")
 
     output = {
         "source": (
@@ -245,8 +233,7 @@ def extract_demographics() -> None:
         },
     }
 
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT_PATH.write_text(json.dumps(output, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_json(OUTPUT_PATH, output, ensure_ascii=False)
 
     # Print summary
     for gender, data in result.items():

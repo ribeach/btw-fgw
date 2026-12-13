@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-import datetime
 import io
-import json
 import os
 import re
 import sys
 from enum import StrEnum
-from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import httpx
 import pandas as pd
+
+from _pipeline_io import (
+    DATA_DIR,
+    get_with_retries,
+    guard_write,
+    read_json,
+    utc_stamp,
+    write_json,
+)
 
 # Page that lists the Sonntagsfrage / Projektion Excel download. The exact
 # filename on disk has been renamed multiple times upstream
@@ -54,8 +60,8 @@ EXCEL_COLUMNS: dict[str, str] = {
     "BSW": Party.BSW.value,
 }
 
-OUTPUT_PATH = Path(__file__).resolve().parent.parent / "docs" / "data" / "polling.json"
-PRE_POLLING_PATH = Path(__file__).resolve().parent.parent / "docs" / "data" / "pre-polling.json"
+OUTPUT_PATH = DATA_DIR / "polling.json"
+PRE_POLLING_PATH = DATA_DIR / "pre-polling.json"
 
 
 def _assert_allowed_host(host: str | None, context: str) -> None:
@@ -66,24 +72,10 @@ def _assert_allowed_host(host: str | None, context: str) -> None:
         )
 
 
-def _guard_write(count: int, prior_count: int | None, output_path: Path, label: str) -> None:
-    """Refuse to overwrite good data with an empty / suspiciously shrunken result."""
-    if count == 0:
-        print(f"ERROR: refusing to write {output_path}: {label} count is 0", file=sys.stderr)
-        sys.exit(1)
-    if prior_count is not None and count < prior_count * 0.9:
-        print(
-            f"ERROR: refusing to write {output_path}: {label} shrank "
-            f"(was {prior_count}, now {count}); aborting",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-
 def discover_excel_url(client: httpx.Client) -> str:
     """Find the Projektion Excel URL by scraping the index page."""
     print(f"Discovering Excel link from {INDEX_URL}...")
-    resp = client.get(INDEX_URL)
+    resp = get_with_retries(client, INDEX_URL)
     resp.raise_for_status()
 
     hrefs = re.findall(r'href="([^"]+\.xlsx)"', resp.text, flags=re.IGNORECASE)
@@ -113,7 +105,7 @@ def fetch_excel() -> bytes:
     with httpx.Client(follow_redirects=True, timeout=30.0) as client:
         excel_url = discover_excel_url(client)
         print(f"Fetching {excel_url}...")
-        resp = client.get(excel_url)
+        resp = get_with_retries(client, excel_url)
 
     # Pin the final (post-redirect) host before trusting the bytes.
     _assert_allowed_host(resp.url.host, "fetch_excel")
@@ -126,7 +118,7 @@ def load_pre_polling_records(cutoff_date: str | None = None) -> list[dict[str, o
     if not PRE_POLLING_PATH.exists():
         return []
 
-    content = json.loads(PRE_POLLING_PATH.read_text(encoding="utf-8"))
+    content = read_json(PRE_POLLING_PATH)
     records = content.get("data", [])
     if cutoff_date is not None:
         records = [record for record in records if record["date"] < cutoff_date]
@@ -160,22 +152,34 @@ def load_existing_records() -> list[dict[str, object]]:
     if not OUTPUT_PATH.exists():
         return []
 
-    content = json.loads(OUTPUT_PATH.read_text(encoding="utf-8"))
-    return content.get("data", [])
+    return read_json(OUTPUT_PATH).get("data", [])
 
 
-def write_output(records: list[dict[str, object]]) -> None:
-    _guard_write(len(records), len(load_existing_records()) or None, OUTPUT_PATH, "polling rows")
+def write_output(records: list[dict[str, object]], existing: list[dict[str, object]]) -> None:
+    """Write polling.json, refusing an empty, shrunken or tail-regressed series.
+
+    `existing` is the committed series. The count guard alone tolerates ~75
+    rows vanishing off the end (10% of ~750), so the latest projection date
+    must also never move backwards.
+    """
+    guard_write(len(records), len(existing) or None, OUTPUT_PATH, "polling rows")
+    if existing and records and records[-1]["date"] < existing[-1]["date"]:
+        print(
+            f"ERROR: refusing to write {OUTPUT_PATH}: latest projection regressed "
+            f"from {existing[-1]['date']} to {records[-1]['date']}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     output = {
-        "updated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "updated": utc_stamp(),
         "source": "Forschungsgruppe Wahlen Politbarometer / GESIS ZA2391",
         "license": "https://www.gesis.org/en/institute/data-usage-terms",
         "data": records,
     }
 
-    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT_PATH.write_text(json.dumps(output, indent=2), encoding="utf-8")
+    # polling.json has always been ASCII-escaped (json.dumps default).
+    write_json(OUTPUT_PATH, output, ensure_ascii=True)
     print(f"Wrote {len(records)} records to {OUTPUT_PATH}")
 
 
@@ -380,11 +384,12 @@ def fetch_and_convert() -> None:
     if os.environ.get("FGW_CROSSCHECK") == "1" and records:
         crosscheck_against_dawum(records[-1])
 
-    if records == load_existing_records():
+    existing = load_existing_records()
+    if records == existing:
         print("Polling data unchanged vs committed polling.json, skipping write.")
         return
 
-    write_output(records)
+    write_output(records, existing)
 
 
 if __name__ == "__main__":

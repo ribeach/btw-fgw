@@ -1,34 +1,30 @@
-import json
+from __future__ import annotations
+
 import os
-import sys
-from pathlib import Path
 
 import pandas as pd
 from pystatis import setup_credentials, Table
 
-# Load .env if exists (manually to avoid dependency on python-dotenv)
-ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_PATH = ROOT / "docs" / "data" / "population.json"
+from _pipeline_io import DATA_DIR, REPO_ROOT, guard_write, read_json, write_json
 
-if (ROOT / ".env").exists():
-    with (ROOT / ".env").open(encoding="utf-8") as f:
+OUTPUT_PATH = DATA_DIR / "population.json"
+
+# Load .env if exists (manually to avoid dependency on python-dotenv). Comments,
+# `export ` prefixes and spaces around `=` are tolerated, and variables already
+# exported in the shell win over the file.
+ENV_PATH = REPO_ROOT / ".env"
+if ENV_PATH.exists():
+    with ENV_PATH.open(encoding="utf-8") as f:
         for line in f:
-            if "=" in line:
-                key, value = line.strip().split("=", 1)
-                os.environ[key] = value.strip('"').strip("'")
-
-def _guard_write(count: int, prior_count: int | None, output_path: Path, label: str) -> None:
-    """Refuse to overwrite good data with an empty / suspiciously shrunken result."""
-    if count == 0:
-        print(f"ERROR: refusing to write {output_path}: {label} count is 0", file=sys.stderr)
-        sys.exit(1)
-    if prior_count is not None and count < prior_count * 0.9:
-        print(
-            f"ERROR: refusing to write {output_path}: {label} shrank "
-            f"(was {prior_count}, now {count}); aborting",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):]
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 AGS_TO_DE = {
@@ -84,17 +80,19 @@ def fetch_population():
 
     prior_count = None
     if OUTPUT_PATH.exists():
-        prior_count = len(json.loads(OUTPUT_PATH.read_text(encoding="utf-8")).get("data", {})) or None
-    _guard_write(len(population_map), prior_count, OUTPUT_PATH, "population states")
+        prior_count = len(read_json(OUTPUT_PATH).get("data", {})) or None
+    guard_write(len(population_map), prior_count, OUTPUT_PATH, "population states")
 
-    OUTPUT_PATH.write_text(
-        json.dumps({
+    # `updated` is the Destatis reference date (Stichtag), not the run time.
+    write_json(
+        OUTPUT_PATH,
+        {
             "updated": latest_date.strftime("%Y-%m-%d"),
             "source": "Destatis (Statistisches Bundesamt)",
             "license": "dl-de/by-2-0",
             "data": population_map,
-        }, indent=2, ensure_ascii=False),
-        encoding="utf-8",
+        },
+        ensure_ascii=False,
     )
 
     print(f"Successfully saved population data to {OUTPUT_PATH}")

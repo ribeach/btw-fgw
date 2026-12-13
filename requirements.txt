@@ -1,6 +1,6 @@
 # Daily GitHub Action uses: httpx, pandas, openpyxl (fetch_data.py + fetch_state_data.py).
-# Manual-only: pystatis (fetch_population.py — not run by the daily Action).
+# Top-level packages are pinned (==); transitive dependencies are not locked.
+# Manual-only extras (pystatis for fetch_population.py) live in requirements-manual.txt.
 httpx==0.28.1
 pandas==2.3.3
 openpyxl==3.1.5
-pystatis==0.5.5
