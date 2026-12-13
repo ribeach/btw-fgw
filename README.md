@@ -40,8 +40,10 @@ python3 scripts/fetch_state_data.py --force
 
 # Optional: Refresh population data (requires a GENESIS-Online API token in .env)
 # Create a .env file with PYSTATIS_GENESIS_API_USERNAME=your_token
-pip install -r requirements-manual.txt
-python3 scripts/fetch_population.py
+# Separate venv: pystatis needs pandas 2, the daily pipelines use pandas 3
+python3 -m venv .venv-population
+.venv-population/bin/pip install -r requirements-manual.txt
+.venv-population/bin/python scripts/fetch_population.py
 
 # Start local server
 python3 -m http.server -d docs

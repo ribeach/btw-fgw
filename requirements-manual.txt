@@ -1,5 +1,7 @@
 # Manual-only scripts, NOT run by the daily Action:
-#   pystatis -> fetch_population.py (caps pandas at ~=2.0 and pulls in requests/tabulate,
-#   so it is kept out of the daily install).
--r requirements.txt
+#   pystatis -> fetch_population.py
+# Standalone on purpose: pystatis caps pandas at ~=2.0 while the daily pipeline
+# (requirements.txt) is on pandas 3, so the two cannot share one environment.
+# Install into a separate venv; pystatis pulls in the pandas 2 that
+# fetch_population.py imports. The script needs nothing from requirements.txt.
 pystatis==0.5.5

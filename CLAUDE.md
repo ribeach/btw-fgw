@@ -20,7 +20,14 @@ Set up the local Python environment (Python `>= 3.11` is required: `StrEnum` in 
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt          # daily pipelines
-pip install -r requirements-manual.txt   # adds pystatis for fetch_population.py
+```
+
+`fetch_population.py` needs its own venv, because `pystatis` caps pandas at 2.x while the daily pipelines run pandas 3:
+
+```bash
+python3.12 -m venv .venv-population
+.venv-population/bin/pip install -r requirements-manual.txt
+.venv-population/bin/python scripts/fetch_population.py
 ```
 
 Refresh federal polling data:
@@ -44,7 +51,7 @@ Re-extract demographics data from the Bundeswahlleiterin CSV:
 python3 scripts/extract_demographics.py
 ```
 
-Refresh state population data (manual; needs `requirements-manual.txt` and a GENESIS-Online API token in `.env`):
+Refresh state population data (manual; run from the separate `requirements-manual.txt` venv above, with a GENESIS-Online API token in `.env`):
 
 ```bash
 python3 scripts/fetch_population.py
@@ -155,7 +162,7 @@ Treat `docs/data/demographics.json` as the frontend source of truth. Any regener
 
 ### 4. Population (`scripts/fetch_population.py`)
 
-- **Manual** script — NOT run by the daily Action. Install `requirements-manual.txt` first.
+- **Manual** script — NOT run by the daily Action. Run it from a separate venv with `requirements-manual.txt` installed (see Commands).
 - Fetches official state population (Destatis table `12411-0010`) via the `pystatis` library, which needs a GENESIS-Online API token as `PYSTATIS_GENESIS_API_USERNAME`. Its built-in `.env` loader skips blank and `#` lines, strips `export `, whitespace and quotes, and never overrides a variable already set in the shell.
 - Writes `docs/data/population.json` with top-level `updated` (date only), `source`, `license`, and `data` (`{ "DE-XX": int }` per state) through the non-empty / no-shrink guard.
 - Drives the population-weighted summary stats on the state-polling page (see the State polling section above).
@@ -210,7 +217,7 @@ Behavior:
 - Renders three Plotly charts, top to bottom:
   - left-vs-right lead — smoothed left bloc minus smoothed right bloc in percentage points (positive = left leads, the same sign convention as the state page's `diff`), red above / blue below a symmetric zero-centred axis; a lead that rounds to zero is "Level" in neutral; its table's election rows are the difference of the rounded official bloc sums
   - political blocks
-  - major parties — each party is drawn only across its polled span (first to last non-zero reading) with the EWMA seeded from the first reading; endpoint hover rows carry `(first polled …)` / `(last polled …)`, and a party no longer polled (BSW since 2025-09-19) shows `—` in the table's Latest row. Interior zeros (e.g. FDP 2025-10-24 to 2026-03-27) are still drawn as 0
+  - major parties — every `0` in `polling.json` is a missing reading, not zero support (`fetch_data.py` coerces blank workbook cells to `0`). Leading/trailing runs mean not yet founded / no longer reported; interior runs mean FGW folded the party into Sonstige (FDP 2025-10-24 to 2026-03-27). The line breaks over every such gap, and `computeRollingAverage` skips non-finite values, carrying the average across a gap and seeding from the first real reading. Hover rows date each run's edges (`(first polled …)`, `(last polled …)`, `(not reported … – …)`, `(reported again …)`), and a party no longer polled (BSW since 2025-09-19) shows `—` in the table's Latest row. The bloc and lead charts keep the published zeros, because in those months FGW did count that share under Sonstige
 - Applies EWMA smoothing with a 30-day halflife
 - Shows election markers from `ELECTION_DATES`
 - Uses mobile/desktop layout differences at `768px`
@@ -280,7 +287,7 @@ Behavior:
   - Each state path has `role="img"`, `tabindex="0"` and an `aria-label`; there are no SVG `<title>`s (they duplicated the label and popped a native tooltip over the custom one)
   - `#map-tooltip` uses the `hidden` attribute and is driven by pointer events (touch `pointerleave` is ignored). Page-wide dismissal listeners are bound once: a capture scroll listener re-anchors a keyboard-focused tooltip to its shape and hides a pointer-opened one, `pointerdown` outside a state hides it, and Escape anywhere hides it. Focus within 300ms of a `pointerdown` keeps the pointer position; keyboard focus anchors beside the shape
   - Each column in `renderTable` carries its own `sort` accessor. The sort glyph is an `aria-hidden` `span.sort-glyph` inside the header button, styled via `.th-sort .sort-glyph::after`, so it stays out of the accessible name
-- CLS reservations: `.map-container` has `aspect-ratio: 500 / 600` (the SVG viewBox) and `.map-container:empty` reserves the legend slot; `.segment-bar:empty` reserves measured heights (127px; ≤1100px 143px; ≤976px 171px; ≤768px 224px; ≤590px 256px; ≤529px 283px — measured against the current data's card text; residual drift below ~375px accepted). Under `body.load-failed` these reservations are released so a failed load leaves no blank panels
+- CLS reservations: `.map-container` has `aspect-ratio: 500 / 600` (the SVG viewBox) and `.map-container:empty` reserves the legend slot; `.segment-bar:empty` reserves measured heights (127px; ≤1100px 143px; ≤976px 171px; ≤768px 224px; ≤591px 240px; ≤590px 256px; ≤529px 283px; ≤376px 299px; ≤370px 315px; ≤359px 342px; ≤346px 359px; ≤339px 375px; ≤318px 391px — measured at 1px resolution against the current data's card text, matching from 300px to 1300px; re-measure if the card copy changes). Under `body.load-failed` these reservations are released so a failed load leaves no blank panels
 - `style.css` has a single State polling section. Within it, `path:focus-visible` must stay after `path:hover`, and `.map-color-warning` after `.legend-note` (the warning element carries both classes)
 
 All three pages are in English. The state page's UI copy is English while German party names (`SPD`, `Grüne`, `Die Linke`, `AfD`, `CDU/CSU`, `FDP`) stay as-is, matching `docs/js/config.js`. Bundesland names are anglicized in the frontend only: `STATE_NAMES` in `state-polling-config.js` maps each `DE-XX` id to its English display name (`DE-BY` → `Bavaria`), and `stateName(id, fallback)` is the single accessor used by the table, tooltips, map-path `aria-label`s, and summary cards. This mapping deliberately lives in the frontend and not in the pipeline. The German `name` in `docs/data/state-polling.json` originates in the committed, hand-maintained `scripts/state_election_results.json` and is copied through by `scripts/fetch_state_data.py` (dawum only supplies a `Shortcut` abbreviation as a fallback that never fires in practice). Those names stay German so they keep matching the official election records they were transcribed from; display language is a frontend concern. `stateName` falls back to the JSON's German `name` for an unknown id. Dates use the `en-GB` locale and name sorting uses `localeCompare(..., "en")` on the English display name, so the visible A–Z order matches what is rendered.
@@ -295,7 +302,7 @@ Top-level packages are pinned (`==`); transitive dependencies are not locked.
 - `pandas` — federal Excel parsing
 - `openpyxl` — Excel engine for pandas
 
-`requirements-manual.txt` (`-r requirements.txt` + `pystatis==0.5.5`) is for the manual `scripts/fetch_population.py` and is not installed by the Action. `pystatis` requires `pandas~=2.0`, so a pandas 3 bump needs pystatis checked too.
+`requirements-manual.txt` (`pystatis==0.5.5` only) is for the manual `scripts/fetch_population.py` and is not installed by the Action. It is deliberately standalone, not `-r requirements.txt`: `pystatis` requires `pandas~=2.0` and brings that pandas 2 with it, while the daily pipelines are on pandas 3, so the two need separate environments. `fetch_population.py` imports nothing from `requirements.txt`.
 
 (`pdfplumber` was removed when the demographics extractor migrated from the PDF to the labeled CSV.)
 
@@ -304,4 +311,4 @@ Frontend dependencies are vendored or self-hosted; there is no package manager l
 ## Repo Layout Notes
 
 - `AGENTS.md` and `GEMINI.md` are symlinks to `CLAUDE.md`, so every coding-agent tool reads the same guidance. Edit `CLAUDE.md`; never dereference or replace the symlinks.
-- `.gitignore` covers `__pycache__/`, `*.pyc`, `.venv/`, `.env`, `*.egg-info/`, `.DS_Store`, `Thumbs.db`, and `*.pdf` (the downloaded Heft 4 / population PDFs). It matches no tracked file — verified via `git ls-files | git check-ignore --stdin` (empty output). The committed data JSON and the map SVG are not covered.
+- `.gitignore` covers `__pycache__/`, `*.pyc`, `.venv/`, `.venv-population/`, `.env`, `*.egg-info/`, `.DS_Store`, `Thumbs.db`, and `*.pdf` (the downloaded Heft 4 / population PDFs). It matches no tracked file — verified via `git ls-files | git check-ignore --stdin` (empty output). The committed data JSON and the map SVG are not covered.

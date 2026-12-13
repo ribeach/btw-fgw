@@ -2,5 +2,5 @@
 # Top-level packages are pinned (==); transitive dependencies are not locked.
 # Manual-only extras (pystatis for fetch_population.py) live in requirements-manual.txt.
 httpx==0.29.0
-pandas==2.3.3
+pandas==3.1.2
 openpyxl==3.1.5
