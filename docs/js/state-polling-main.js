@@ -1,13 +1,8 @@
 import { loadStatePollingData } from "./state-polling-data.js";
 import { renderMap, renderSegment, renderTable } from "./state-polling-charts.js";
 import { renderSpectrum } from "./shell.js";
-import { getStatusEls, showLoading, showError } from "./shared.js";
-
-async function loadText(path, label) {
-  const resp = await fetch(path);
-  if (!resp.ok) throw new Error(`Failed to load ${label}: ${resp.status}`);
-  return resp.text();
-}
+import { getStatusEls, showLoading, showStatus, showError, fetchText } from "./shared.js";
+import { formatDateLong, toDate } from "./format.js";
 
 /** Mean of a numeric field across the states, ignoring gaps. */
 function meanOf(states, key) {
@@ -40,12 +35,11 @@ async function init() {
   const { statusEl, errorEl } = getStatusEls();
 
   try {
-    if (errorEl) errorEl.style.display = "none";
     showLoading(statusEl, "Loading data…");
 
     const [data, svgText] = await Promise.all([
       loadStatePollingData(),
-      loadText("data/germany-states.svg", "state map"),
+      fetchText("data/germany-states.svg"),
     ]);
 
     const tooltip = document.getElementById("map-tooltip");
@@ -59,13 +53,11 @@ async function init() {
     });
     renderStateSpectrum(data.states);
 
-    const updatedDate = new Date(data.updated);
-    statusEl.innerHTML = `<span>Data updated: ${updatedDate.toLocaleDateString("en-GB", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    })}</span>`;
-    statusEl.classList.add("success");
+    // `updated` is a full timestamp, so it reads in the visitor's local time.
+    showStatus(
+      statusEl,
+      toDate(data.updated) ? `Data updated: ${formatDateLong(data.updated)}` : "Data loaded"
+    );
   } catch (err) {
     console.error(err);
     showError(statusEl, errorEl, `Failed to load state polling data: ${err.message}`, init);
