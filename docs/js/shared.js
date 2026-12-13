@@ -109,17 +109,20 @@ export function plotlyConfig() {
  * @param {object} opts
  * @param {number} opts.plotHeightPx  height of the plotting area, in pixels
  * @param {number} opts.yMax          data value at the top of the y-axis
+ * @param {number} [opts.yMin=0]      data value at the bottom of the y-axis
+ *   (non-zero for a diverging axis such as the federal lead chart)
  * @param {number} [opts.minGapPx=14] minimum vertical gap between two labels
  * @returns {{text: string, color: string, yValue: number, yPx: number, yPxData: number}[]}
  *   the input objects plus `yPx` (final label position, pixels from plot top)
  *   and `yPxData` (where the data point itself sits, pixels from plot top).
  */
-export function layoutEndLabels(entries, { plotHeightPx, yMax, minGapPx = 14 }) {
-  const scale = yMax > 0 ? plotHeightPx / yMax : 0;
+export function layoutEndLabels(entries, { plotHeightPx, yMax, yMin = 0, minGapPx = 14 }) {
+  const span = yMax - yMin;
+  const scale = span > 0 ? plotHeightPx / span : 0;
   const laid = [...entries]
     .sort((a, b) => b.yValue - a.yValue)
     .map((entry) => {
-      const yPxData = plotHeightPx - entry.yValue * scale;
+      const yPxData = plotHeightPx - (entry.yValue - yMin) * scale;
       return { ...entry, yPxData, yPx: yPxData };
     });
 

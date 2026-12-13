@@ -481,6 +481,7 @@ figure {
 }
 
 /* Federal polling charts: explicit height so Plotly's height:100% update doesn't collapse them on first paint */
+#lead-chart,
 #blocks-chart,
 #parties-chart {
   height: 450px;
@@ -653,6 +654,7 @@ figure {
   .demographics #demographics-chart {
     height: 350px;
   }
+  #lead-chart,
   #blocks-chart,
   #parties-chart {
     height: 350px;
@@ -1031,6 +1033,7 @@ figure {
 /* The federal charts carry a horizontal legend and a labelled election axis
    below the plot, so they need more height on mobile than the 350px default. */
 @media (max-width: 768px) {
+  #lead-chart,
   #blocks-chart,
   #parties-chart {
     height: 420px;

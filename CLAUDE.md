@@ -147,7 +147,7 @@ The design direction is "election night, printed": chrome is achromatic (ink sur
 - `docs/css/style.css` contains the shared styling for all three pages, including the design tokens in `:root` (ink/bone colors, 4px spacing scale, type scale) and the flat `.panel` treatment. Panels are opaque on purpose — the old glassmorphism washed out whenever the backdrop failed.
 - `docs/js/config.js` is the shared federal-party config:
   - labels and official party colors (semantic — never re-hue; `cdu`/`bsw` have `lineColor` escapes for dark-surface contrast only)
-  - `BLOC_COLORS` (left = red `#D92121`, right = blue `#004B87`) — shared by the federal blocks chart AND the state maps; the two pages must never disagree on bloc polarity again
+  - `BLOC_COLORS` (left = red `#D92121`, right = blue `#004B87`) — shared by the federal lead and blocks charts AND the state maps; the two pages must never disagree on bloc polarity again
   - block membership, election marker dates, EWMA halflife (`30` days)
 - `docs/js/shared.js` — Plotly theme/config (reads CSS tokens at module load; modebar is hover-only) plus the pixel-based end-label engine (`layoutEndLabels`, `buildEndLabelAnnotations`, `inlineEndLabel`, `measureRightMargin`) used by the federal and demographics charts.
 - `docs/js/shell.js` — `renderSpectrum()` fills the masthead spectrum bar; each page feeds its own stat (federal: latest projection; demographics: 2025 election result; state: unweighted 16-state mean) with a mandatory caption, so the differing numbers are labeled.
@@ -169,9 +169,10 @@ Behavior:
 - Loads `docs/data/polling.json`
 - Converts date strings to `Date`
 - Computes block totals dynamically from `PARTY_CONFIG.block`
-- Renders two Plotly charts:
-  - major parties
+- Renders three Plotly charts, top to bottom:
+  - left-vs-right lead — smoothed left bloc minus smoothed right bloc in percentage points (positive = left leads, the same sign convention as the state page's `diff`), red above / blue below a symmetric zero-centred axis; its table's election rows are the difference of the rounded official bloc sums
   - political blocks
+  - major parties
 - Applies EWMA smoothing with a 30-day halflife
 - Shows election markers from `ELECTION_DATES`
 - Uses mobile/desktop layout differences at `768px`
