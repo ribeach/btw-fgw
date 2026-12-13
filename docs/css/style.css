@@ -744,8 +744,9 @@ figure {
    at the widths where the card text reflows: one row of four above 768px, two
    rows of two below, the Range value ("+32.8pp to −40.0pp") wrapping to a
    second line at ≤976px and again at ≤590px, and a further reflow at ≤529px.
-   A different value length costs a small residual shift, never a break; below
-   ~375px the cards wrap further and the residual is accepted. */
+   Below 377px the card subtitles wrap line by line, so the ladder continues
+   in finer steps down to 300px (measured at 1px resolution with the current
+   data). A different value length costs a small residual shift, never a break. */
 .state-polling .segment-bar:empty {
   min-height: 127px;
 }
@@ -764,6 +765,11 @@ figure {
     min-height: 224px;
   }
 }
+@media (max-width: 591px) {
+  .state-polling .segment-bar:empty {
+    min-height: 240px;
+  }
+}
 @media (max-width: 590px) {
   .state-polling .segment-bar:empty {
     min-height: 256px;
@@ -772,6 +778,36 @@ figure {
 @media (max-width: 529px) {
   .state-polling .segment-bar:empty {
     min-height: 283px;
+  }
+}
+@media (max-width: 376px) {
+  .state-polling .segment-bar:empty {
+    min-height: 299px;
+  }
+}
+@media (max-width: 370px) {
+  .state-polling .segment-bar:empty {
+    min-height: 315px;
+  }
+}
+@media (max-width: 359px) {
+  .state-polling .segment-bar:empty {
+    min-height: 342px;
+  }
+}
+@media (max-width: 346px) {
+  .state-polling .segment-bar:empty {
+    min-height: 359px;
+  }
+}
+@media (max-width: 339px) {
+  .state-polling .segment-bar:empty {
+    min-height: 375px;
+  }
+}
+@media (max-width: 318px) {
+  .state-polling .segment-bar:empty {
+    min-height: 391px;
   }
 }
 .state-polling .segment-card {
