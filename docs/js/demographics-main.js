@@ -282,18 +282,19 @@ function scheduleRender() {
  * Feed the masthead spectrum bar the 2025 second-vote split for all voters
  * (gender "insgesamt", age bracket "insgesamt"), independent of whatever
  * lines the reader has configured. Silently skipped if 2025 or any of the
- * six parties it needs is missing from the dataset \u2014 the bar stays hidden
+ * seven parties it needs is missing from the dataset \u2014 the bar stays hidden
  * rather than showing a partial or misleading split.
  */
 function renderNationalSpectrum(data) {
   const bracket = data.genders?.insgesamt?.elections?.["2025"]?.insgesamt;
   if (!bracket) return;
 
-  const needed = ["spd", "gruene", "linke", "cdu", "csu", "afd"];
+  // Bloc membership matches PARTY_CONFIG.block in config.js.
+  const needed = ["spd", "gruene", "linke", "cdu", "csu", "afd", "fdp"];
   if (needed.some((key) => bracket[key] == null)) return;
 
   const left = bracket.spd + bracket.gruene + bracket.linke;
-  const right = bracket.cdu + bracket.csu + bracket.afd;
+  const right = bracket.cdu + bracket.csu + bracket.afd + bracket.fdp;
   const other = 100 - left - right;
 
   renderSpectrum(

@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>German States: Left vs. Right — Sonntagsfrage</title>
-  <meta name="description" content="Left–right difference (SPD + Grüne + Linke versus CDU/CSU + AfD) across the 16 German states, from current dawum.de polling.">
+  <meta name="description" content="Left–right difference (SPD + Grüne + Linke versus CDU/CSU + AfD + FDP) across the 16 German states, from current dawum.de polling.">
   <meta name="theme-color" content="#080B11">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <meta property="og:site_name" content="Sonntagsfrage">
   <meta property="og:type" content="website">
   <meta property="og:title" content="German States: Left vs. Right">
-  <meta property="og:description" content="Left–right difference (SPD + Grüne + Linke versus CDU/CSU + AfD) across the 16 German states, from current dawum.de polling.">
+  <meta property="og:description" content="Left–right difference (SPD + Grüne + Linke versus CDU/CSU + AfD + FDP) across the 16 German states, from current dawum.de polling.">
   <meta name="twitter:card" content="summary">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="fonts/fira-sans-condensed-700.woff2">
   <link rel="stylesheet" href="css/style.css">
@@ -40,7 +40,7 @@
       <div class="page-head">
         <p class="eyebrow">dawum.de · State polling aggregate</p>
         <h1 class="page-title">German States: Left vs. Right</h1>
-        <p class="page-standfirst">The gap between the left bloc (SPD + Grüne + Die Linke) and the right bloc (CDU/CSU + AfD) in each Bundesland, aggregated from recent state polls and compared with the last state election.</p>
+        <p class="page-standfirst">The gap between the left bloc (SPD + Grüne + Die Linke) and the right bloc (CDU/CSU + AfD + FDP) in each Bundesland, aggregated from recent state polls and compared with the last state election.</p>
       </div>
 
       <div id="error" role="alert"></div>
@@ -62,7 +62,7 @@
             <div id="map-change" class="map-container"></div>
           </div>
         </div>
-        <p class="maps-key">Red = SPD/Grüne/Linke · Blue = CDU/CSU/AfD</p>
+        <p class="maps-key">Red = SPD/Grüne/Linke · Blue = CDU/CSU/AfD/FDP</p>
       </div>
 
       <div id="map-tooltip" class="map-tooltip" style="display:none;"></div>
@@ -84,7 +84,8 @@
       </div>
       <div class="footer-col">
         <p class="eyebrow">Method</p>
-        <p>Left is SPD + Grüne + Die Linke. Right is CDU/CSU + AfD.</p>
+        <p>Left is SPD + Grüne + Die Linke. Right is CDU/CSU + AfD + FDP.</p>
+        <p>Polls that fold FDP into “others” get an estimated FDP share — from the state's other polls, or its last election result — never more than that poll's “others” figure.</p>
         <p>Each state averages its recent surveys, weighted by sample size and decaying by half every 30 days. States with no current survey fall back to their last state election result.</p>
         <p>The national summary weights the 16 states by population, not by survey count.</p>
       </div>

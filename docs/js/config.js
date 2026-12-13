@@ -11,7 +11,7 @@ export const PARTY_CONFIG = {
   cdu:      { label: "CDU/CSU",   short: "CDU/CSU",  color: "#000000", lineColor: "#cbd5e1", block: "right" },
   spd:      { label: "SPD",       short: "SPD",      color: "#E3000F", block: "left" },
   gruene:   { label: "Grüne",     short: "Grüne",    color: "#1AA037", block: "left" },
-  fdp:      { label: "FDP",       short: "FDP",      color: "#FFCC00", block: "other" },
+  fdp:      { label: "FDP",       short: "FDP",      color: "#FFCC00", block: "right" },
   linke:    { label: "Die Linke", short: "Linke",    color: "#BE3075", block: "left" },
   afd:      { label: "AfD",       short: "AfD",      color: "#009EE0", block: "right" },
   fw:       { label: "FW",        short: "FW",       color: "#F7A800", block: "other" },
@@ -33,9 +33,9 @@ export const BLOC_COLORS = {
 
 // Block definitions for the political blocks chart
 export const BLOCKS = {
-  right: { label: "Right-leaning<br>(CDU/CSU + AfD)",      short: "Right", color: BLOC_COLORS.right },
+  right: { label: "Right-leaning<br>(CDU/CSU + AfD + FDP)", short: "Right", color: BLOC_COLORS.right },
   left:  { label: "Left-leaning<br>(SPD + Grüne + Linke)", short: "Left",  color: BLOC_COLORS.left },
-  other: { label: "Other<br>(FDP + BSW + Others)",         short: "Other", color: BLOC_COLORS.neutral },
+  other: { label: "Other<br>(BSW + Others)",               short: "Other", color: BLOC_COLORS.neutral },
 };
 
 // German federal election dates

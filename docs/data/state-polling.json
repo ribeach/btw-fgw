@@ -1,78 +1,78 @@
 {
-  "updated": "2026-12-10T21:44:30Z",
+  "updated": "2026-12-13T17:41:59Z",
   "source": "dawum.de (ODC-ODbL)",
   "summary": {
-    "avg_diff": -10.7,
-    "west_avg": -9.3,
-    "east_avg": -16.7,
+    "avg_diff": -13.8,
+    "west_avg": -12.6,
+    "east_avg": -18.5,
     "max_state": "DE-HH",
     "max_state_name": "Hamburg",
-    "max_diff": 35.8,
+    "max_diff": 32.8,
     "min_state": "DE-SN",
     "min_state_name": "Sachsen",
-    "min_diff": -39.0
+    "min_diff": -40.0
   },
   "states": [
     {
       "id": "DE-BW",
       "name": "Baden-Württemberg",
       "left": 43.0,
-      "right": 46.0,
-      "diff": -3.0,
+      "right": 50.0,
+      "diff": -7.0,
       "poll_date": "2026-10-15",
       "election": {
         "date": "2026-03-08",
         "left": 40.1,
-        "right": 48.5,
-        "diff": -8.4
+        "right": 52.9,
+        "diff": -12.8
       },
-      "change": 5.4,
+      "change": 5.8,
       "is_fallback": false
     },
     {
       "id": "DE-BY",
       "name": "Bayern",
       "left": 25.2,
-      "right": 56.7,
-      "diff": -31.5,
+      "right": 58.7,
+      "diff": -33.5,
       "poll_date": "2026-11-14",
       "election": {
         "date": "2023-10-08",
         "left": 24.3,
-        "right": 51.6,
-        "diff": -27.3
+        "right": 54.6,
+        "diff": -30.3
       },
-      "change": -4.2,
+      "change": -3.2,
       "is_fallback": false
     },
     {
       "id": "DE-BE",
       "name": "Berlin",
       "left": 49.8,
-      "right": 36.5,
-      "diff": 13.3,
+      "right": 39.4,
+      "diff": 10.4,
       "poll_date": "2026-12-02",
       "election": {
         "date": "2023-02-12",
         "left": 49.0,
-        "right": 37.3,
-        "diff": 11.7
+        "right": 41.9,
+        "diff": 7.1
       },
-      "change": 1.6,
+      "change": 3.3,
       "is_fallback": false
     },
     {
       "id": "DE-BB",
       "name": "Brandenburg",
       "left": 39.3,
-      "right": 49.0,
-      "diff": -9.7,
+      "right": 49.8,
+      "diff": -10.6,
       "poll_date": "2026-12-09",
       "election": {
         "date": "2024-09-22",
         "left": 38.0,
-        "right": 41.3,
-        "diff": -3.3
+        "right": 42.2,
+        "diff": -4.2
       },
       "change": -6.4,
       "is_fallback": false
@@ -81,190 +81,190 @@
       "id": "DE-HB",
       "name": "Bremen",
       "left": 49.0,
-      "right": 38.0,
-      "diff": 11.0,
+      "right": 42.0,
+      "diff": 7.0,
       "poll_date": "2026-08-19",
       "election": {
         "date": "2023-05-14",
         "left": 52.6,
-        "right": 26.2,
-        "diff": 26.4
+        "right": 31.3,
+        "diff": 21.3
       },
-      "change": -15.4,
+      "change": -14.3,
       "is_fallback": false
     },
     {
       "id": "DE-HH",
       "name": "Hamburg",
       "left": 62.0,
-      "right": 26.2,
-      "diff": 35.8,
+      "right": 29.2,
+      "diff": 32.8,
       "poll_date": "2026-09-30",
       "election": {
         "date": "2025-03-02",
         "left": 63.2,
-        "right": 27.3,
-        "diff": 35.9
+        "right": 29.6,
+        "diff": 33.6
       },
-      "change": -0.1,
+      "change": -0.8,
       "is_fallback": false
     },
     {
       "id": "DE-HE",
       "name": "Hessen",
       "left": 38.0,
-      "right": 48.1,
-      "diff": -10.1,
+      "right": 52.0,
+      "diff": -14.1,
       "poll_date": "2026-10-27",
       "election": {
         "date": "2023-10-08",
         "left": 33.0,
-        "right": 53.0,
-        "diff": -20.0
+        "right": 58.0,
+        "diff": -25.0
       },
-      "change": 9.9,
+      "change": 10.9,
       "is_fallback": false
     },
     {
       "id": "DE-MV",
       "name": "Mecklenburg-Vorpommern",
       "left": 47.1,
-      "right": 43.8,
-      "diff": 3.3,
+      "right": 45.8,
+      "diff": 1.3,
       "poll_date": "2026-10-29",
       "election": {
         "date": "2021-09-26",
         "left": 55.8,
-        "right": 30.0,
-        "diff": 25.8
+        "right": 35.8,
+        "diff": 20.0
       },
-      "change": -22.5,
+      "change": -18.7,
       "is_fallback": false
     },
     {
       "id": "DE-NI",
       "name": "Niedersachsen",
       "left": 47.0,
-      "right": 42.2,
-      "diff": 4.8,
+      "right": 46.3,
+      "diff": 0.7,
       "poll_date": "2026-11-19",
       "election": {
         "date": "2022-10-09",
         "left": 50.6,
-        "right": 39.1,
-        "diff": 11.5
+        "right": 43.8,
+        "diff": 6.8
       },
-      "change": -6.7,
+      "change": -6.1,
       "is_fallback": false
     },
     {
       "id": "DE-NW",
       "name": "Nordrhein-Westfalen",
       "left": 41.1,
-      "right": 48.2,
-      "diff": -7.1,
+      "right": 51.5,
+      "diff": -10.4,
       "poll_date": "2026-11-15",
       "election": {
         "date": "2022-05-15",
         "left": 47.0,
-        "right": 41.1,
-        "diff": 5.9
+        "right": 47.0,
+        "diff": 0.0
       },
-      "change": -13.0,
+      "change": -10.4,
       "is_fallback": false
     },
     {
       "id": "DE-RP",
       "name": "Rheinland-Pfalz",
       "left": 35.0,
-      "right": 52.0,
-      "diff": -17.0,
+      "right": 55.0,
+      "diff": -20.0,
       "poll_date": "2026-08-20",
       "election": {
         "date": "2026-03-22",
         "left": 38.2,
-        "right": 50.5,
-        "diff": -12.3
+        "right": 52.6,
+        "diff": -14.4
       },
-      "change": -4.7,
+      "change": -5.6,
       "is_fallback": false
     },
     {
       "id": "DE-SL",
       "name": "Saarland",
       "left": 48.0,
-      "right": 41.0,
-      "diff": 7.0,
+      "right": 44.0,
+      "diff": 4.0,
       "poll_date": "2026-11-04",
       "election": {
         "date": "2022-03-27",
         "left": 51.1,
-        "right": 34.2,
-        "diff": 16.9
+        "right": 39.0,
+        "diff": 12.1
       },
-      "change": -9.9,
+      "change": -8.1,
       "is_fallback": false
     },
     {
       "id": "DE-SN",
       "name": "Sachsen",
       "left": 22.0,
-      "right": 61.0,
-      "diff": -39.0,
+      "right": 62.0,
+      "diff": -40.0,
       "poll_date": "2026-11-11",
       "election": {
         "date": "2024-09-01",
         "left": 16.9,
-        "right": 62.5,
-        "diff": -45.6
+        "right": 63.4,
+        "diff": -46.5
       },
-      "change": 6.6,
+      "change": 6.5,
       "is_fallback": false
     },
     {
       "id": "DE-ST",
       "name": "Sachsen-Anhalt",
       "left": 26.6,
-      "right": 62.1,
-      "diff": -35.5,
+      "right": 64.6,
+      "diff": -38.0,
       "poll_date": "2026-12-07",
       "election": {
         "date": "2021-06-06",
         "left": 25.3,
-        "right": 57.9,
-        "diff": -32.6
+        "right": 64.3,
+        "diff": -39.0
       },
-      "change": -2.9,
+      "change": 1.0,
       "is_fallback": false
     },
     {
       "id": "DE-SH",
       "name": "Schleswig-Holstein",
       "left": 37.1,
-      "right": 48.9,
-      "diff": -11.8,
+      "right": 52.9,
+      "diff": -15.9,
       "poll_date": "2026-12-03",
       "election": {
         "date": "2022-05-08",
         "left": 36.0,
-        "right": 47.8,
-        "diff": -11.8
+        "right": 54.2,
+        "diff": -18.2
       },
-      "change": 0.0,
+      "change": 2.3,
       "is_fallback": false
     },
     {
       "id": "DE-TH",
       "name": "Thüringen",
       "left": 28.0,
-      "right": 59.0,
-      "diff": -31.0,
+      "right": 60.1,
+      "diff": -32.1,
       "poll_date": "2026-12-04",
       "election": {
         "date": "2024-09-01",
         "left": 22.4,
-        "right": 56.4,
-        "diff": -34.0
+        "right": 57.5,
+        "diff": -35.1
       },
       "change": 3.0,
       "is_fallback": false
