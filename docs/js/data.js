@@ -29,14 +29,25 @@ export async function loadPollingData() {
  * Compute an exponentially weighted moving average (EWMA).
  * Recent polls carry more weight; a poll from `halflifeDays` ago gets half
  * the weight of today's. α = 1 - exp(-ln(2) * Δt / halflife).
+ *
+ * A null (or any non-finite) value is a missing reading, not a zero: its slot
+ * stays null, and the average carries over the gap, with Δt for the next real
+ * reading measured from the last real one. The series is seeded by its first
+ * real reading. Series without gaps come out exactly as before.
  */
 export function computeRollingAverage(dates, values, halflifeDays = SMOOTHING_HALFLIFE_DAYS) {
-  const result = new Array(values.length);
-  result[0] = values[0];
-  for (let i = 1; i < values.length; i++) {
-    const dtDays = (dates[i].getTime() - dates[i - 1].getTime()) / MS_PER_DAY;
-    const alpha = 1 - Math.exp(-LN2 * dtDays / halflifeDays);
-    result[i] = alpha * values[i] + (1 - alpha) * result[i - 1];
+  const result = new Array(values.length).fill(null);
+  let prev = null; // index of the last real reading
+  for (let i = 0; i < values.length; i++) {
+    if (!Number.isFinite(values[i])) continue;
+    if (prev === null) {
+      result[i] = values[i];
+    } else {
+      const dtDays = (dates[i].getTime() - dates[prev].getTime()) / MS_PER_DAY;
+      const alpha = 1 - Math.exp(-LN2 * dtDays / halflifeDays);
+      result[i] = alpha * values[i] + (1 - alpha) * result[prev];
+    }
+    prev = i;
   }
   return result;
 }

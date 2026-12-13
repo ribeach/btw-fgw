@@ -319,26 +319,36 @@ export function renderPartiesChart(containerId, data) {
 
   for (const partyKey of MAJOR_PARTIES) {
     const info = PARTY_CONFIG[partyKey];
-    const values = data.map((d) => d[partyKey] || 0);
-    // The JSON stores a party that was not polled as 0, so a party's leading
-    // and trailing zeros mean "not yet founded" / "no longer reported", not
-    // zero support. The line is drawn only across its active span, and the
-    // EWMA is seeded from the first real reading instead of ramping up from 0.
-    const first = values.findIndex((v) => v > 0);
+    // The JSON stores a party that was not reported as 0 — fetch_data.py
+    // coerces a blank workbook cell to 0, and an established party never
+    // projects at exactly 0.0%. So every 0 is a missing reading: leading and
+    // trailing runs mean "not yet founded" / "no longer reported", and interior
+    // runs mean FGW folded the party into Sonstige for a while (FDP from
+    // 2025-10-24 to 2026-03-27). The line breaks there, and the EWMA carries
+    // over the gap instead of being dragged towards 0.
+    const values = data.map((d) => (d[partyKey] > 0 ? d[partyKey] : null));
+    const first = values.findIndex((v) => v !== null);
     if (first === -1) continue;
-    const last = values.length - 1 - [...values].reverse().findIndex((v) => v > 0);
-    const active = computeRollingAverage(dates.slice(first, last + 1), values.slice(first, last + 1));
-    const smoothed = dates.map((_, i) => (i < first || i > last ? null : active[i - first]));
+    const last = values.length - 1 - [...values].reverse().findIndex((v) => v !== null);
+    const smoothed = computeRollingAverage(dates, values);
     const color = info.lineColor || info.color;
 
     // The unified hover takes each trace's nearest drawn point within
     // `hoverdistance` pixels, which on a 50-year axis can be a year or more
-    // past where the line stops. Dating the endpoints keeps that row from
-    // reading as a value under someone else's date.
+    // past where the line stops. Dating the endpoints of every drawn run keeps
+    // that row from reading as a value under someone else's date.
+    const fmt = (i) => formatDateShort(dates[i], { utc: true });
     const note = dates.map(() => "");
-    if (first > 0) note[first] = ` (first polled ${formatDateShort(dates[first], { utc: true })})`;
-    if (last < dates.length - 1) {
-      note[last] = ` (last polled ${formatDateShort(dates[last], { utc: true })})`;
+    if (first > 0) note[first] = ` (first polled ${fmt(first)})`;
+    if (last < dates.length - 1) note[last] = ` (last polled ${fmt(last)})`;
+    for (let i = first + 1; i <= last; i++) {
+      if (values[i] !== null && values[i - 1] === null) {
+        let gapStart = i - 1;
+        while (values[gapStart - 1] === null) gapStart--;
+        const span = gapStart === i - 1 ? fmt(gapStart) : `${fmt(gapStart)}–${fmt(i - 1)}`;
+        note[gapStart - 1] = ` (not reported ${span})`;
+        note[i] = ` (reported again ${fmt(i)})`;
+      }
     }
 
     traces.push({
