@@ -1,5 +1,10 @@
 import { loadPollingData, computeBlocks } from "./data.js";
-import { renderPartiesChart, renderBlocksChart, renderChartTable } from "./charts.js";
+import {
+  renderLeadChart,
+  renderPartiesChart,
+  renderBlocksChart,
+  renderChartTable,
+} from "./charts.js";
 import { getStatusEls, showLoading, showError, ensurePlotly } from "./shared.js";
 import { renderSpectrum } from "./shell.js";
 
@@ -12,7 +17,7 @@ let resizeBound = false;
 function writeYearRange(data) {
   const start = data[0].date.getUTCFullYear();
   const end = data[data.length - 1].date.getUTCFullYear();
-  for (const id of ["blocks-range", "parties-range"]) {
+  for (const id of ["lead-range", "blocks-range", "parties-range"]) {
     const el = document.getElementById(id);
     if (el) el.textContent = `${start}\u2013${end}`;
   }
@@ -44,6 +49,7 @@ async function init() {
     const enrichedData = computeBlocks(data);
 
     const renderAll = () => ({
+      lead: renderLeadChart("lead-chart", enrichedData),
       blocks: renderBlocksChart("blocks-chart", enrichedData),
       parties: renderPartiesChart("parties-chart", enrichedData),
     });
@@ -55,6 +61,15 @@ async function init() {
 
     // The tables are viewport-independent, so they are built once and left alone
     // by the resize path.
+    renderChartTable(
+      document.getElementById("lead-data-table"),
+      rendered.lead,
+      "Left bloc minus right bloc, in percentage points; positive means the left bloc " +
+        "leads. Election rows are the difference of the official bloc sums " +
+        "(Bundeswahlleiterin), each rounded to one decimal; the latest row is the " +
+        "difference of the smoothed polling averages (30-day exponentially weighted), so it " +
+        "can differ by 0.1 from subtracting the rounded values in the blocs table."
+    );
     renderChartTable(
       document.getElementById("blocks-data-table"),
       rendered.blocks,

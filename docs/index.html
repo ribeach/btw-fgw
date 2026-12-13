@@ -41,10 +41,25 @@
       <div class="page-head">
         <p class="eyebrow">Forschungsgruppe Wahlen · Politbarometer</p>
         <h1 class="page-title">Federal Polling Trends</h1>
-        <p class="page-standfirst">Every Politbarometer projection since 1977, by party and by bloc. Lines are smoothed with a 30-day exponentially weighted average; the vertical rules mark federal elections.</p>
+        <p class="page-standfirst">Every Politbarometer projection since 1977: the gap between the left and right blocs, the blocs themselves, and the parties. Lines are smoothed with a 30-day exponentially weighted average; the vertical rules mark federal elections.</p>
       </div>
 
       <div id="error" role="alert"></div>
+
+      <figure class="chart-container" aria-describedby="lead-data">
+        <figcaption class="panel-head">
+          <p class="eyebrow">Forschungsgruppe Wahlen · Politbarometer</p>
+          <h2 class="panel-title">Left vs right lead <span class="panel-title__range tnum" id="lead-range"></span></h2>
+          <p class="panel-note">30-day weighted average (EWMA) · Left bloc minus right bloc, in percentage points · Left = SPD + Grüne + Linke · Right = CDU/CSU + AfD · Above zero = left ahead · Below zero = right ahead · Table election rows show official results (Bundeswahlleiterin)</p>
+        </figcaption>
+        <div id="lead-chart" role="img" aria-label="Area chart: the left bloc's polling lead over the right bloc in percentage points over time, positive when the left leads and negative when the right leads, from Forschungsgruppe Wahlen"></div>
+        <details class="chart-data" id="lead-data">
+          <summary>View the numbers</summary>
+          <div class="chart-data__scroll">
+            <table id="lead-data-table"></table>
+          </div>
+        </details>
+      </figure>
 
       <figure class="chart-container" aria-describedby="blocks-data">
         <figcaption class="panel-head">
@@ -88,6 +103,7 @@
         <p class="eyebrow">Method</p>
         <p>Trend lines are smoothed with an exponentially weighted average at a 30-day halflife: a poll from 30 days ago carries half the weight of today's.</p>
         <p>Blocs are summed from the party series — left is SPD + Grüne + Die Linke, right is CDU/CSU + AfD, everything else is other.</p>
+        <p>The lead is the smoothed left bloc minus the smoothed right bloc, in percentage points: positive when the left leads, negative when the right does.</p>
       </div>
       <div class="footer-col">
         <p class="eyebrow">Code</p>

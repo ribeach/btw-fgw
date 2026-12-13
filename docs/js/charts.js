@@ -1,4 +1,5 @@
-// Federal polling charts — the two Plotly figures on index.html.
+// Federal polling charts — the three Plotly figures on index.html: the
+// left-minus-right lead, the three blocs, and the major parties.
 //
 // Chart titles, sources and notes live in the page's <figcaption class="panel-head">,
 // not inside Plotly: HTML text is selectable, translatable and readable by
@@ -10,6 +11,7 @@ import {
   PARTY_CONFIG,
   MAJOR_PARTIES,
   BLOCKS,
+  BLOC_COLORS,
   ELECTION_DATES,
   ELECTION_RESULTS,
   Y_AXIS_HEADROOM,
@@ -35,6 +37,29 @@ import {
 const MARKER_LINE_COLOR = "rgba(243, 241, 236, 0.32)";
 const MARKER_LABEL_COLOR = "rgba(243, 241, 236, 0.55)";
 
+// The lead chart's zero line is the axis the whole figure is read against, so
+// it is drawn heavier and brighter than the hairline grid — but still below the
+// crosshair spike (0.45), which must keep reading above static chrome.
+const ZERO_LINE_COLOR = "rgba(243, 241, 236, 0.40)";
+
+/** Typographic minus sign: a hyphen reads as a dash, not a negative number. */
+const MINUS = "\u2212";
+
+/** Gridline step of the lead chart's y-axis, in percentage points. */
+const LEAD_TICK_STEP = 10;
+
+/**
+ * Colour for a lead that rounds to 0.0 ("Level"): achromatic, because neither
+ * bloc leads and colour may only ever encode data.
+ */
+const LEVEL_COLOR = "rgba(243, 241, 236, 0.55)";
+
+/** Bloc colour for a lead, judged on the value as displayed (one decimal). */
+function leadColor(value) {
+  const shown = Number(value.toFixed(1));
+  if (shown === 0) return LEVEL_COLOR;
+  return shown > 0 ? BLOC_COLORS.left : BLOC_COLORS.right;
+}
 
 /** Used when the container has not been laid out yet (height comes from CSS). */
 const FALLBACK_CONTAINER_HEIGHT_PX = 450;
@@ -104,7 +129,7 @@ function buildElectionMarkers(isMobile) {
 }
 
 /**
- * Layout shared by both figures. No title and no source annotation — the panel
+ * Layout shared by all three figures. No title and no source annotation — the panel
  * head above the plot carries both.
  */
 function baseLayout(isMobile, margin, legendY) {
@@ -136,7 +161,8 @@ function baseLayout(isMobile, margin, legendY) {
 
 /**
  * Build the layout, place the markers and end labels, then render.
- * Identical tail for both charts.
+ * Common tail for all three charts; the lead chart passes `yRange`, `yaxis`
+ * and `legend` overrides for its diverging, zero-centred axis.
  *
  * @param {object} spec
  * @param {string} spec.containerId
@@ -144,9 +170,23 @@ function baseLayout(isMobile, margin, legendY) {
  * @param {Date[]} spec.dates
  * @param {{text: string, color: string, yValue: number}[]} spec.endLabelEntries
  *   short labels (config `.short`) for the right-hand gutter
- * @param {number} spec.maxVal              largest value in the underlying data
+ * @param {number} [spec.maxVal]            largest value in the underlying data;
+ *   sets a zero-based axis of [0, maxVal + Y_AXIS_HEADROOM]
+ * @param {[number, number]} [spec.yRange]  explicit [min, max] axis range, for a
+ *   diverging axis; takes precedence over `maxVal`
+ * @param {object} [spec.yaxis]             y-axis overrides (ticks, zero line)
+ * @param {object} [spec.legend]            legend overrides
  */
-function finalizeChart({ containerId, traces, dates, endLabelEntries, maxVal }) {
+function finalizeChart({
+  containerId,
+  traces,
+  dates,
+  endLabelEntries,
+  maxVal,
+  yRange,
+  yaxis = {},
+  legend = {},
+}) {
   const Plotly = ensurePlotly();
   const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
   const container = document.getElementById(containerId);
@@ -161,11 +201,13 @@ function finalizeChart({ containerId, traces, dates, endLabelEntries, maxVal }) 
   // The plotting area is the container minus the two vertical margins: this is
   // the pixel height the label engine needs to keep gaps in real pixels.
   const plotHeightPx = Math.max(120, containerHeight - margin.t - margin.b);
-  const axisTop = maxVal + Y_AXIS_HEADROOM;
-  const pxPerUnit = axisTop > 0 ? plotHeightPx / axisTop : 0;
+  const [axisBottom, axisTop] = yRange || [0, maxVal + Y_AXIS_HEADROOM];
+  const axisSpan = axisTop - axisBottom;
+  const pxPerUnit = axisSpan > 0 ? plotHeightPx / axisSpan : 0;
 
   const layout = baseLayout(isMobile, margin, -(underAxisPx(isMobile) / plotHeightPx));
-  layout.yaxis.range = [0, axisTop];
+  layout.yaxis = { ...layout.yaxis, ...yaxis, range: [axisBottom, axisTop] };
+  layout.legend = { ...layout.legend, ...legend };
   layout.xaxis.range = [dates[0], dates[dates.length - 1]];
 
   const markers = buildElectionMarkers(isMobile);
@@ -178,6 +220,7 @@ function finalizeChart({ containerId, traces, dates, endLabelEntries, maxVal }) 
           layoutEndLabels(entries, {
             plotHeightPx,
             yMax: axisTop,
+            yMin: axisBottom,
             minGapPx: END_LABEL_GAP_PX,
           }),
           { pxPerUnit }
@@ -189,7 +232,10 @@ function finalizeChart({ containerId, traces, dates, endLabelEntries, maxVal }) 
   Plotly.react(containerId, traces, layout, plotlyConfig()).then((gd) => {
     if (!gd) return;
     endLabelSync.set(gd, {
-      // Index-aligned with `traces`: both are pushed in the same loop pass.
+      // Index-aligned with `traces` for the blocs and parties charts: both are
+      // pushed in the same loop pass. The lead chart breaks that alignment
+      // (five traces, one label) and so disables legend toggling, which is
+      // the only thing that fires the restyle handler below.
       entries: endLabelEntries,
       base: markers.annotations,
       rebuild: endLabelsFor,
@@ -309,6 +355,196 @@ export function renderBlocksChart(containerId, data) {
   return { dates, series };
 }
 
+/**
+ * Signed percentage-point reading: "+4.2", "−13.2", "0.0". `digits` = 0 gives
+ * the whole-number axis ticks ("+20", "0", "−20").
+ */
+function formatLead(value, digits = 1) {
+  if (!Number.isFinite(value)) return "—";
+  const text = Math.abs(value).toFixed(digits);
+  if (Number(text) === 0) return text;
+  return (value > 0 ? "+" : MINUS) + text;
+}
+
+/** Compact reading of a lead for the right-hand end label: "Right +13.2". */
+function describeLead(value) {
+  const text = Math.abs(value).toFixed(1);
+  if (text === "0.0") return "Level";
+  return `${value > 0 ? "Left" : "Right"} +${text}`;
+}
+
+/**
+ * Split a signed series into its above-zero and below-zero halves, inserting
+ * an interpolated point at every zero crossing so each half's line and fill
+ * meet the axis exactly where the lead changes hands (rather than jumping
+ * across it between two readings). Off-side readings become `null` gaps.
+ *
+ * @param {Date[]} dates
+ * @param {number[]} values
+ * @returns {{x: Date[], pos: (number|null)[], neg: (number|null)[]}}
+ */
+function splitAtZero(dates, values) {
+  const x = [];
+  const pos = [];
+  const neg = [];
+  const push = (date, value) => {
+    x.push(date);
+    pos.push(value >= 0 ? value : null);
+    neg.push(value <= 0 ? value : null);
+  };
+
+  for (let i = 0; i < values.length; i++) {
+    if (i > 0) {
+      const a = values[i - 1];
+      const b = values[i];
+      if ((a > 0 && b < 0) || (a < 0 && b > 0)) {
+        const t0 = dates[i - 1].getTime();
+        const t1 = dates[i].getTime();
+        push(new Date(t0 + (t1 - t0) * (a / (a - b))), 0);
+      }
+    }
+    push(dates[i], values[i]);
+  }
+  return { x, pos, neg };
+}
+
+/**
+ * Render the lead chart: smoothed left bloc minus smoothed right bloc, in
+ * percentage points. Positive means the left bloc leads — the same sign
+ * convention as the state-polling page's `diff` — and is drawn in the left
+ * bloc's red above the zero line; negative is the right bloc's blue below it.
+ *
+ * The EWMA is linear, so smoothing each bloc and subtracting is identical to
+ * smoothing the raw difference; subtracting the already-smoothed bloc series
+ * guarantees this chart and the blocs chart below it can never disagree.
+ *
+ * @returns {{dates: Date[], series: {key: string, label: string, short: string,
+ *   color: string, values: number[], signed: boolean}[]}} for the data table
+ */
+export function renderLeadChart(containerId, data) {
+  const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
+  const dates = data.map((d) => d.date);
+  const left = computeRollingAverage(dates, data.map((d) => d.left || 0));
+  const right = computeRollingAverage(dates, data.map((d) => d.right || 0));
+  const lead = left.map((value, i) => value - right[i]);
+
+  const { x, pos, neg } = splitAtZero(dates, lead);
+  const width = isMobile ? 2.0 : 2.5;
+  const sides = [
+    // The right bloc's navy is far darker than the left's red, so it needs a
+    // heavier wash to read as the same weight of fill on the ink surface.
+    { name: "Left ahead", y: pos, color: BLOC_COLORS.left, fillAlpha: "33" },
+    { name: "Right ahead", y: neg, color: BLOC_COLORS.right, fillAlpha: "59" },
+  ];
+
+  // Each side is two traces. The fill is drawn from a gap-free series clamped
+  // at zero (off-side readings sit on the axis, so they enclose no area):
+  // Plotly does not reliably fill every segment of a trace broken by nulls.
+  // The line is drawn from the gapped series, so it never runs along the zero
+  // axis while the other bloc leads.
+  const traces = sides.flatMap((side) => [
+    {
+      x,
+      y: side.y.map((v) => v ?? 0),
+      mode: "lines",
+      line: { width: 0, color: side.color },
+      fill: "tozeroy",
+      fillcolor: side.color + side.fillAlpha,
+      legendgroup: side.name,
+      showlegend: false,
+      hoverinfo: "skip",
+    },
+    {
+      x,
+      y: side.y,
+      mode: "lines",
+      line: { color: side.color, width },
+      connectgaps: false,
+      name: side.name,
+      legendgroup: side.name,
+      // The coloured halves are split at zero and padded with crossing
+      // points, so they would hover inconsistently; the single trace below
+      // carries the hover row for every reading instead.
+      hoverinfo: "skip",
+    },
+  ]);
+  traces.push({
+    x: dates,
+    y: lead,
+    customdata: lead.map((value) => {
+      const text = Math.abs(value).toFixed(1);
+      if (text === "0.0") return "Level";
+      return `${value > 0 ? "Left" : "Right"} ahead by ${text} pp`;
+    }),
+    // A marker per reading rather than a zero-width line: the unified hover
+    // row takes its swatch from the marker, so each row gets the colour of the
+    // bloc that leads at that date instead of a blank slot. The markers are
+    // narrower than the same-coloured line they sit on, so they vanish into
+    // the stroke (any larger and the line reads as beaded).
+    mode: "markers",
+    marker: { size: 2, color: lead.map(leadColor) },
+    showlegend: false,
+    name: "Lead",
+    hovertemplate: "%{customdata}<extra></extra>",
+  });
+
+  // Symmetric about zero so either bloc's lead is drawn at the same scale —
+  // a 10-point left lead and a 10-point right lead must look equally large.
+  const maxAbs = Math.max(...lead.map((v) => Math.abs(v)));
+  const bound = Math.max(
+    LEAD_TICK_STEP,
+    Math.ceil((maxAbs + Y_AXIS_HEADROOM / 2) / (LEAD_TICK_STEP / 2)) * (LEAD_TICK_STEP / 2)
+  );
+  const tickvals = [];
+  for (let v = -Math.floor(bound / LEAD_TICK_STEP) * LEAD_TICK_STEP; v <= bound; v += LEAD_TICK_STEP) {
+    tickvals.push(v);
+  }
+
+  const latest = lead[lead.length - 1];
+  const endLabelEntries = [
+    {
+      text: describeLead(latest),
+      color: leadColor(latest),
+      yValue: latest,
+    },
+  ];
+
+  finalizeChart({
+    containerId,
+    traces,
+    dates,
+    endLabelEntries,
+    yRange: [-bound, bound],
+    yaxis: {
+      rangemode: "normal",
+      ticksuffix: "",
+      tickmode: "array",
+      tickvals,
+      ticktext: tickvals.map((v) => formatLead(v, 0)),
+      zeroline: true,
+      zerolinecolor: ZERO_LINE_COLOR,
+      zerolinewidth: 1.5,
+    },
+    // The two legend entries are halves of one series: hiding one would leave
+    // a chart that silently drops every period the other bloc led.
+    legend: { itemclick: false, itemdoubleclick: false },
+  });
+
+  return {
+    dates,
+    series: [
+      {
+        key: "lead",
+        label: "Left minus right",
+        short: "Left \u2212 Right",
+        color: BLOC_COLORS.left,
+        values: lead,
+        signed: true,
+      },
+    ],
+  };
+}
+
 // --- "View the numbers" ------------------------------------------------------
 
 /** Index of the last reading on or before `timestamp`; -1 when there is none. */
@@ -346,7 +582,7 @@ function cell(tag, scope, text, className) {
 function electionValue(key, dateStr) {
   const results = ELECTION_RESULTS[dateStr];
   if (!results) return null;
-  if (key in BLOCKS) {
+  if (key in BLOCKS || key === "lead") {
     const round1 = (value) => Math.round(value * 10) / 10;
     const blocTotal = (block) =>
       round1(
@@ -355,6 +591,9 @@ function electionValue(key, dateStr) {
           0
         )
       );
+    // The lead is the difference of the ROUNDED bloc totals, so it always
+    // equals what the blocs table's Left and Right columns subtract to.
+    if (key === "lead") return round1(blocTotal("left") - blocTotal("right"));
     const named = Object.keys(BLOCKS).filter((block) => block !== "other");
     if (key === "other") return round1(named.reduce((rest, block) => rest - blocTotal(block), 100));
     return blocTotal(key);
@@ -418,9 +657,10 @@ export function renderChartTable(table, { dates, series } = {}, captionText) {
     for (const s of series) {
       // Election rows show the stored official result (two decimals preserved
       // where significant); the latest row is a smoothed poll estimate.
-      const text = row.dateStr
-        ? formatShare(electionValue(s.key, row.dateStr))
-        : formatShare(s.values[row.index], false);
+      const value = row.dateStr ? electionValue(s.key, row.dateStr) : s.values[row.index];
+      const text = s.signed
+        ? formatLead(value)
+        : formatShare(value, Boolean(row.dateStr));
       tr.appendChild(cell("td", null, text, "tnum"));
     }
     tbody.appendChild(tr);
